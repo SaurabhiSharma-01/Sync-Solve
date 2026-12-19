@@ -1,0 +1,21 @@
+log_time,hostname,process,username,client_ip,location,summary
+Mar 14 21:38:14,TERM-LOBBY-01,badge-auth,priya.s,10.0.0.12,lobby,Accepted smartcard for priya.s
+Mar 14 21:41:05,WS-NOC-02,sshd,priya.s,10.0.0.12,corridor_b,Session opened for user priya.s on WS-NOC-02
+Mar 14 21:46:22,SRV-DB-01,cron,svc-backup,10.0.0.99,server_room,Started pre-backup verification script
+Mar 14 21:55:10,TERM-PARK-01,gate-ctrl,rahul.k,192.168.1.45,parking_gate,Gate barrier raised for badge B-402
+Mar 14 22:01:44,LAPTOP-77,wpa_supplicant,rahul.k,10.0.0.5,corridor_b,Associated WiFi client LAPTOP-77 (IP 10.0.0.5)
+Mar 14 22:05:18,TERM-SR-01,badge-auth,rahul.k,10.0.0.5,server_room,Accepted override key for rahul.k at server_room
+Mar 14 22:06:30,SRV-DB-01,sshd,rahul.k,10.0.0.5,server_room,Accepted publickey for rahul.k from 10.0.0.5 port 51422
+Mar 14 22:07:31,SRV-DB-01,sudo,rahul.k,10.0.0.5,server_room,rahul.k ran sudo mount /dev/sdb1 /mnt/usb (USB-KINGSTON-64G)
+Mar 14 22:09:12,SRV-DB-01,sudo,rahul.k,10.0.0.5,server_room,rahul.k listed /vault/payroll_2026 and /vault/customers
+Mar 14 22:10:45,SRV-DB-01,tar,rahul.k,10.0.0.5,server_room,Created compressed archive finance_backups.tar.gz from SRV-DB-01
+Mar 14 22:13:20,CAM-SR-01,stream-daemon,rahul.k,10.0.0.5,server_room,RTSP recording daemon received SIGSTOP signal on CAM-SR-01
+Mar 14 22:15:40,SRV-DB-01,cp,rahul.k,10.0.0.5,server_room,Copied finance_backups.tar.gz to /mnt/usb on USB-KINGSTON-64G
+Mar 14 22:17:05,SRV-DB-01,scp,rahul.k,10.0.0.5,server_room,Attempted scp stream to 185.220.101.42 port 8443
+Mar 14 22:19:50,SRV-DB-01,rm,rahul.k,10.0.0.5,server_room,Removed temp archive /tmp/finance_backups.tar.gz
+Mar 14 22:22:15,SRV-DB-01,umount,rahul.k,10.0.0.5,server_room,Unmounted USB-KINGSTON-64G cleanly from SRV-DB-01
+Mar 14 22:24:08,SRV-DB-01,bash,rahul.k,10.0.0.5,server_room,User ran history -c on SRV-DB-01 shell
+Mar 14 22:24:22,SRV-DB-01,sshd,rahul.k,10.0.0.5,server_room,Disconnected from user rahul.k 10.0.0.5 port 51422
+Mar 14 22:26:12,WS-NOC-02,ids-watcher,priya.s,10.0.0.12,corridor_b,Alert acknowledged for anomalous transfer from 10.0.0.5
+Mar 14 22:36:18,SRV-DB-01,auditd,priya.s,10.0.0.12,server_room,Snapshot of /var/log/auth.log locked read-only
+Mar 14 22:41:02,SRV-DB-01,auditd,priya.s,10.0.0.12,server_room,Verified missing CCTV stream window 22:13-22:27 IST

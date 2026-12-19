@@ -1,0 +1,146 @@
+[
+  {
+    "record_time": "2026-03-14 21:44:10",
+    "subscriber": "priya.s",
+    "phone_number": "+91-98200-11220",
+    "device": "PIXEL-8-PRIYA",
+    "cell_location": "corridor_b",
+    "event": "SMS",
+    "summary": "Received automated shift handover text in corridor_b"
+  },
+  {
+    "record_time": "2026-03-14 21:52:00",
+    "subscriber": "rahul.k",
+    "phone_number": "+91-98201-44510",
+    "device": "IPHONE-RAHUL",
+    "cell_location": "parking_gate",
+    "event": "CALL_OUT",
+    "summary": "Short 42s outbound call to unknown prepaid number near parking_gate"
+  },
+  {
+    "record_time": "03/04/2026 21:58",
+    "subscriber": "rahul.k",
+    "phone_number": "+91-98201-44510",
+    "device": "IPHONE-RAHUL",
+    "cell_location": "lobby",
+    "event": "SMS",
+    "summary": "Ambiguous-date SMS: 'Server maintenance window confirmed, bring USB'"
+  },
+  {
+    "record_time": "2026-03-14 21:58:00",
+    "subscriber": "rahul.k",
+    "phone_number": "+91-98201-44510",
+    "device": "IPHONE-RAHUL",
+    "cell_location": "lobby",
+    "event": "DATA",
+    "summary": "Phone connected to guest lobby WiFi access point"
+  },
+  {
+    "record_time": "2026-03-14 22:03:15",
+    "subscriber": "rahul.k",
+    "phone_number": "+91-98201-44510",
+    "device": "IPHONE-RAHUL",
+    "cell_location": "corridor_b",
+    "event": "WIFI_PING",
+    "summary": "Mobile beacon ping near corridor_b stairwell"
+  },
+  {
+    "record_time": "2026-03-14 22:06:00",
+    "subscriber": "rahul.k",
+    "phone_number": "+91-98201-44510",
+    "device": "IPHONE-RAHUL",
+    "cell_location": "server_room",
+    "event": "SIGNAL_DROP",
+    "summary": "Carrier signal weakened inside shielded server_room"
+  },
+  {
+    "record_time": "2026-03-14 22:11:30",
+    "subscriber": "vikram.m",
+    "phone_number": "+91-98111-77890",
+    "device": "GALAXY-VIKRAM",
+    "cell_location": "cafeteria",
+    "event": "CALL_IN",
+    "summary": "Incoming family call answered inside cafeteria"
+  },
+  {
+    "record_time": "04/03/2026 22:14",
+    "subscriber": "rahul.k",
+    "phone_number": "+91-98201-44510",
+    "device": "IPHONE-RAHUL",
+    "cell_location": "server_room",
+    "event": "SMS",
+    "summary": "Ambiguous-date draft synced: 'Upload almost done'"
+  },
+  {
+    "record_time": "2026-03-14 22:16:00",
+    "subscriber": "rahul.k",
+    "phone_number": "+91-98201-44510",
+    "device": "IPHONE-RAHUL",
+    "cell_location": "parking_gate",
+    "event": "CELL_TOWER",
+    "summary": "CONFLICTING alibi ping: device registered at parking_gate tower while rahul.k is active in server_room"
+  },
+  {
+    "record_time": "14 Mar 2026 22:18:05 IST",
+    "subscriber": "priya.s",
+    "phone_number": "+91-98200-11220",
+    "device": "PIXEL-8-PRIYA",
+    "cell_location": "corridor_b",
+    "event": "CALL_OUT",
+    "summary": "Attempted to call rahul.k after IDS alert fired (unanswered)"
+  },
+  {
+    "record_time": "Sat, 14 Mar 2026 22:21:40 +0530",
+    "subscriber": "priya.s",
+    "phone_number": "+91-98200-11220",
+    "device": "PIXEL-8-PRIYA",
+    "cell_location": "corridor_b",
+    "event": "SMS",
+    "summary": "Escalation message sent to security desk vikram.m"
+  },
+  {
+    "record_time": "2026-03-14 22:26:45",
+    "subscriber": "vikram.m",
+    "phone_number": "+91-98111-77890",
+    "device": "GALAXY-VIKRAM",
+    "cell_location": "lobby",
+    "event": "CALL_OUT",
+    "summary": "Called priya.s confirming lobby camera check"
+  },
+  {
+    "record_time": "2026-03-14 22:32:10",
+    "subscriber": "rahul.k",
+    "phone_number": "+91-98201-44510",
+    "device": "IPHONE-RAHUL",
+    "cell_location": "lobby",
+    "event": "WIFI_PING",
+    "summary": "Phone re-acquired lobby guest WiFi briefly"
+  },
+  {
+    "record_time": "2026-03-14 22:38:55",
+    "subscriber": "rahul.k",
+    "phone_number": "+91-98201-44510",
+    "device": "IPHONE-RAHUL",
+    "cell_location": "parking_gate",
+    "event": "CALL_OUT",
+    "summary": "Call placed to external contact while exiting parking_gate"
+  },
+  {
+    "record_time": "2026-03-14 22:45:20",
+    "subscriber": "priya.s",
+    "phone_number": "+91-98200-11220",
+    "device": "PIXEL-8-PRIYA",
+    "cell_location": "server_room",
+    "event": "SMS",
+    "summary": "Notified IR lead that server_room preservation is active"
+  },
+  {
+    "record_time": "2026-03-14 22:49:10",
+    "subscriber": "vikram.m",
+    "phone_number": "+91-98111-77890",
+    "device": "GALAXY-VIKRAM",
+    "cell_location": "parking_gate",
+    "event": "SMS",
+    "summary": "Logged silver sedan license plate from gate camera review"
+  }
+]

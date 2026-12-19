@@ -1,0 +1,133 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background-color: #0b0e14;
+  color: #e2e8f0;
+  overflow: hidden;
+}
+
+/* Custom sleek scrollbars for investigation room panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0b0e14;
+}
+::-webkit-scrollbar-thumb {
+  background: #283347;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3d4d68;
+}
+
+/* Pinboard texture for Crime-Board Cytoscape canvas */
+.crimeboard-bg {
+  background-color: #100f12;
+  background-image:
+    radial-gradient(rgba(239, 68, 68, 0.08) 1px, transparent 1px),
+    radial-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+    linear-gradient(180deg, rgba(17, 15, 19, 0.94) 0%, rgba(10, 12, 18, 0.98) 100%);
+  background-size: 28px 28px, 14px 14px, 100% 100%;
+  background-position: 0 0, 7px 7px, 0 0;
+}
+
+/* vis-timeline Dark Investigation Theme Overrides */
+.vis-timeline {
+  border: none !important;
+  font-family: inherit !important;
+  background: #0b0e14 !important;
+  color: #cbd5e1 !important;
+}
+
+.vis-panel.vis-center,
+.vis-panel.vis-left,
+.vis-panel.vis-top,
+.vis-panel.vis-bottom {
+  border-color: #1e2636 !important;
+}
+
+.vis-labelset .vis-label {
+  color: #e2e8f0 !important;
+  border-bottom-color: #1e2636 !important;
+  background: #0f141e !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+}
+
+.vis-foreground .vis-group {
+  border-bottom-color: #171e2b !important;
+}
+
+.vis-time-axis .vis-text {
+  color: #94a3b8 !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
+  font-size: 10px !important;
+}
+
+.vis-time-axis .vis-grid.vis-minor {
+  border-color: rgba(30, 41, 59, 0.5) !important;
+}
+
+.vis-time-axis .vis-grid.vis-major {
+  border-color: rgba(51, 65, 85, 0.75) !important;
+}
+
+.vis-item {
+  border-radius: 5px !important;
+  font-size: 11px !important;
+  transition: transform 0.28s ease, left 0.28s ease, width 0.28s ease, box-shadow 0.18s ease !important;
+  cursor: pointer !important;
+}
+
+.vis-item.vis-selected {
+  box-shadow: 0 0 0 2px #f8fafc, 0 0 16px rgba(239, 68, 68, 0.65) !important;
+  z-index: 50 !important;
+}
+
+.vis-item.fuzzy-band {
+  border-style: dashed !important;
+  border-width: 1.5px !important;
+}
+
+.vis-item.ambiguous-item {
+  border-color: #f59e0b !important;
+  border-width: 2px !important;
+  border-style: dashed !important;
+}
+
+.vis-item.sharp-point {
+  border-width: 1.5px !important;
+  font-weight: 600 !important;
+}
+
+.vis-item.anomaly-pulse {
+  box-shadow: 0 0 0 2px #ef4444, 0 0 18px rgba(239, 68, 68, 0.8) !important;
+}
+
+.vis-item .vis-item-content {
+  padding: 2px 6px !important;
+}
+
+.vis-current-time {
+  background-color: rgba(239, 68, 68, 0.45) !important;
+}
+
+.vis-tooltip {
+  background: #151b26 !important;
+  color: #f1f5f9 !important;
+  border: 1px solid #334155 !important;
+  border-radius: 6px !important;
+  font-size: 11px !important;
+  padding: 6px 10px !important;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6) !important;
+  max-width: 300px !important;
+  white-space: normal !important;
+}

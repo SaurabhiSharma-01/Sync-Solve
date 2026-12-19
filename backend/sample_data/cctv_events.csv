@@ -1,0 +1,19 @@
+epoch_ts,camera_id,location,subject,event_type,detail
+1773504300,CAM-LOBBY-02,lobby,vikram.m,motion,Guard logged entering lobby (CCTV clock +180s fast)
+1773504660,CAM-LOBBY-02,lobby,priya.s,motion,Employee priya.s walked through main lobby
+1773504900,CAM-CORR-02,corridor_b,priya.s,motion,Subject moved toward NOC room
+1773505260,CAM-PARK-01,parking_gate,vikram.m,motion,Security guard patrolling north gate
+1773505620,CAM-PARK-01,parking_gate,rahul.k,vehicle_entry,Silver sedan arrived at parking gate
+1773505920,CAM-LOBBY-02,lobby,rahul.k,motion,Subject rahul.k entered lobby carrying LAPTOP-77 bag
+1773506100,CAM-CORR-02,corridor_b,rahul.k,motion,Subject walked briskly down corridor_b toward server wing
+1773506280,CAM-SR-01,server_room,rahul.k,door_open,Server room door opened matching badge swipe
+1773506400000,CAM-SR-01,server_room,rahul.k,motion,Millisecond-formatted sensor burst inside server room near rack B
+1773506520,CAM-CAFE-01,cafeteria,vikram.m,motion,Guard entered cafeteria for break
+1773506640,CAM-SR-01,server_room,rahul.k,rack_access,Laptop LAPTOP-77 opened on crash cart near SRV-DB-01
+1773506760,CAM-CORR-02,corridor_b,priya.s,motion,Analyst briefly exited NOC into corridor_b
+1773507600,CAM-SR-01,server_room,rahul.k,camera_resume,CAM-SR-01 feed resumed after unexplained 14-minute gap
+1773507660,CAM-SR-01,server_room,rahul.k,door_exit,Subject exited server_room carrying small drive sleeve
+1773507840,CAM-CORR-02,corridor_b,rahul.k,motion,Subject passed corridor_b heading to lobby exit
+1773508020,CAM-LOBBY-02,lobby,rahul.k,motion,Subject exited main lobby doors
+1773508320,CAM-PARK-01,parking_gate,rahul.k,vehicle_exit,Silver sedan departed parking gate at speed
+1773508620,CAM-CORR-02,corridor_b,priya.s,motion,Analyst escorted security guard toward server_room door

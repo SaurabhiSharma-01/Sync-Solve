@@ -1,0 +1,19 @@
+swipe_time,employee,badge_id,door_location,action,device_id,notes
+14/03/2026 09:32 PM,vikram.m,B-007,lobby,badge_in,TERM-LOBBY-01,Night shift check-in
+14/03/2026 09:38 PM,priya.s,B-118,lobby,badge_in,TERM-LOBBY-01,Evening SOC shift arrival
+14/03/2026 09:42 PM,priya.s,B-118,corridor_b,badge_in,TERM-CORR-02,Proceeding to NOC desk
+14/03/2026 09:48 PM,vikram.m,B-007,parking_gate,badge_in,TERM-PARK-01,Routine perimeter patrol
+14/03/2026 09:54 PM,rahul.k,B-402,parking_gate,badge_in,TERM-PARK-01,Late entry vehicle logged
+14/03/2026 09:59 PM,rahul.k,B-402,lobby,badge_in,TERM-LOBBY-01,Carrying laptop bag LAPTOP-77
+14/03/2026 10:02 PM,rahul.k,B-402,corridor_b,badge_in,TERM-CORR-02,Walking toward server wing
+14/03/2026 10:05 PM,rahul.k,B-402,server_room,badge_in,TERM-SR-01,Authorized maintenance badge override
+14/03/2026 10:09 PM,vikram.m,B-007,cafeteria,badge_in,TERM-CAFE-01,Guard on short tea break
+14/03/2026 10:12 PM,priya.s,B-118,corridor_b,badge_out,TERM-CORR-02,Stepped out to check printer
+14/03/2026 10:15 PM,rahul.k,B-402,server_room,door_hold_open,TERM-SR-01,Door propped briefly during rack access
+14/03/2026 10:19 PM,priya.s,B-118,corridor_b,badge_in,TERM-CORR-02,Returned to NOC workstation
+14/03/2026 10:25 PM,vikram.m,B-007,lobby,badge_in,TERM-LOBBY-01,Back at front desk
+14/03/2026 10:28 PM,rahul.k,B-402,server_room,badge_out,TERM-SR-01,Exited server room carrying dark sleeve
+14/03/2026 10:31 PM,rahul.k,B-402,corridor_b,badge_out,TERM-CORR-02,Fast pace toward stairwell
+14/03/2026 10:34 PM,rahul.k,B-402,lobby,badge_out,TERM-LOBBY-01,Skipped desk sign-out log
+14/03/2026 10:39 PM,rahul.k,B-402,parking_gate,badge_out,TERM-PARK-01,Departed facility
+14/03/2026 10:44 PM,priya.s,B-118,corridor_b,badge_out,TERM-CORR-02,Alert triage escalated to IR team

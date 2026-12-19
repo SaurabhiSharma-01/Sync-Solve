@@ -1,0 +1,211 @@
+[
+  {
+    "timestamp": "2026-03-14T16:05:12+00:00",
+    "src_ip": "10.0.0.12",
+    "dst_ip": "10.0.1.20",
+    "user": "priya.s",
+    "host": "WS-NOC-02",
+    "zone": "corridor_b",
+    "action": "ALLOW",
+    "bytes": 4820,
+    "message": "SOC dashboard session opened from NOC workstation"
+  },
+  {
+    "timestamp": "2026-03-14T16:12:44Z",
+    "src_ip": "10.0.0.99",
+    "dst_ip": "10.0.2.15",
+    "user": "svc-backup",
+    "host": "SRV-DB-01",
+    "zone": "server_room",
+    "action": "ALLOW",
+    "bytes": 152400,
+    "message": "Scheduled nightly database health heartbeat"
+  },
+  {
+    "timestamp": "2026-03-14T16:31:18+00:00",
+    "src_ip": "10.0.0.5",
+    "dst_ip": "10.0.0.1",
+    "user": "rahul.k",
+    "host": "LAPTOP-77",
+    "zone": "corridor_b",
+    "action": "ALLOW",
+    "bytes": 2140,
+    "message": "DHCP lease renewed for LAPTOP-77 on internal VLAN"
+  },
+  {
+    "timestamp": "2026-03-14T16:36:25+00:00",
+    "src_ip": "10.0.0.5",
+    "dst_ip": "10.0.2.15",
+    "user": "rahul.k",
+    "host": "LAPTOP-77",
+    "zone": "server_room",
+    "action": "ALLOW",
+    "bytes": 9640,
+    "message": "SSH connection initiated from LAPTOP-77 to SRV-DB-01"
+  },
+  {
+    "timestamp": "2026-03-14T22:08:11+05:30",
+    "src_ip": "10.0.0.5",
+    "dst_ip": "10.0.2.15",
+    "user": "rahul.k",
+    "host": "LAPTOP-77",
+    "zone": "server_room",
+    "action": "ALLOW",
+    "bytes": 44210,
+    "message": "SMB directory listing on /vault/payroll_2026"
+  },
+  {
+    "timestamp": "2026-03-14T16:41:09+00:00",
+    "src_ip": "10.0.0.5",
+    "dst_ip": "10.0.2.15",
+    "user": "rahul.k",
+    "host": "LAPTOP-77",
+    "zone": "server_room",
+    "action": "ALLOW",
+    "bytes": 84500000,
+    "message": "Large read stream from SRV-DB-01 customer archive"
+  },
+  {
+    "timestamp": "2026-03-14T16:43:52+00:00",
+    "src_ip": "10.0.0.5",
+    "dst_ip": "185.220.101.42",
+    "user": "rahul.k",
+    "host": "LAPTOP-77",
+    "zone": "server_room",
+    "action": "DENY",
+    "bytes": 0,
+    "message": "Blocked outbound TLS upload attempt to flagged external IP"
+  },
+  {
+    "timestamp": "2026-03-14T16:45:40+00:00",
+    "src_ip": "10.0.0.5",
+    "dst_ip": "10.0.2.15",
+    "user": "rahul.k",
+    "host": "LAPTOP-77",
+    "zone": "server_room",
+    "action": "ALLOW",
+    "bytes": 212000000,
+    "message": "Bulk archive transfer continued over internal tunnel"
+  },
+  {
+    "timestamp": "2026-03-14T16:47:15+00:00",
+    "src_ip": "10.0.0.5",
+    "dst_ip": "185.220.101.42",
+    "user": "rahul.k",
+    "host": "LAPTOP-77",
+    "zone": "server_room",
+    "action": "ALLOW",
+    "bytes": 16840000,
+    "message": "Outbound encrypted egress spike via alternate port 8443"
+  },
+  {
+    "timestamp": "2026-03-14T16:48:33Z",
+    "src_ip": "10.0.0.12",
+    "dst_ip": "10.0.0.5",
+    "user": "priya.s",
+    "host": "WS-NOC-02",
+    "zone": "corridor_b",
+    "action": "ALLOW",
+    "bytes": 1820,
+    "message": "Automated IDS alert triggered for high egress from 10.0.0.5"
+  },
+  {
+    "timestamp": "2026-03-14T16:50:22+00:00",
+    "src_ip": "10.0.0.5",
+    "dst_ip": "10.0.2.15",
+    "user": "rahul.k",
+    "host": "LAPTOP-77",
+    "zone": "server_room",
+    "action": "ALLOW",
+    "bytes": 98500000,
+    "message": "Second chunk copy of finance_backups.tar.gz"
+  },
+  {
+    "timestamp": "2026-03-14T16:52:04+00:00",
+    "src_ip": "10.0.0.5",
+    "dst_ip": "185.220.101.42",
+    "user": "rahul.k",
+    "host": "LAPTOP-77",
+    "zone": "server_room",
+    "action": "ALLOW",
+    "bytes": 32400000,
+    "message": "Final encrypted upload burst to external endpoint"
+  },
+  {
+    "timestamp": "2026-03-14T16:54:19+00:00",
+    "src_ip": "10.0.0.5",
+    "dst_ip": "10.0.2.15",
+    "user": "rahul.k",
+    "host": "LAPTOP-77",
+    "zone": "server_room",
+    "action": "ALLOW",
+    "bytes": 1440,
+    "message": "SSH session terminated cleanly by client LAPTOP-77"
+  },
+  {
+    "timestamp": "2026-03-14T16:56:08+00:00",
+    "src_ip": "10.0.0.12",
+    "dst_ip": "10.0.2.15",
+    "user": "priya.s",
+    "host": "WS-NOC-02",
+    "zone": "corridor_b",
+    "action": "ALLOW",
+    "bytes": 5320,
+    "message": "Analyst queried firewall session table for 10.0.0.5"
+  },
+  {
+    "timestamp": "2026-03-14T17:01:45+00:00",
+    "src_ip": "10.0.0.5",
+    "dst_ip": "10.0.0.1",
+    "user": "rahul.k",
+    "host": "LAPTOP-77",
+    "zone": "lobby",
+    "action": "ALLOW",
+    "bytes": 1120,
+    "message": "DHCP release received from LAPTOP-77"
+  },
+  {
+    "timestamp": "2026-03-14T17:07:30+00:00",
+    "src_ip": "10.0.0.12",
+    "dst_ip": "10.0.1.50",
+    "user": "priya.s",
+    "host": "WS-NOC-02",
+    "zone": "corridor_b",
+    "action": "ALLOW",
+    "bytes": 11200,
+    "message": "SIEM ticket INC-2026-0314 opened for exfiltration review"
+  },
+  {
+    "timestamp": "2026-03-14T17:12:10+00:00",
+    "src_ip": "10.0.0.99",
+    "dst_ip": "10.0.2.15",
+    "user": "svc-backup",
+    "host": "SRV-DB-01",
+    "zone": "server_room",
+    "action": "ALLOW",
+    "bytes": 148000,
+    "message": "Integrity check started on SRV-DB-01 volumes"
+  },
+  {
+    "timestamp": "2026-03-14T17:15:02Z",
+    "src_ip": "10.0.0.12",
+    "dst_ip": "10.0.0.1",
+    "user": "priya.s",
+    "host": "WS-NOC-02",
+    "zone": "corridor_b",
+    "action": "ALLOW",
+    "bytes": 3890,
+    "message": "Firewall rule added to block 185.220.101.42 globally"
+  },
+  {
+    "timestamp": "2026-03-14T17:18:40+00:00",
+    "src_ip": "10.0.0.12",
+    "dst_ip": "10.0.2.15",
+    "user": "priya.s",
+    "host": "WS-NOC-02",
+    "zone": "corridor_b",
+    "action": "ALLOW",
+    "bytes": 8240,
+    "message": "Exported packet capture slice for forensics"
+  }
+]
