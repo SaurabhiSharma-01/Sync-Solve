@@ -1,7 +1,17 @@
-export const API_BASE = import.meta.env.VITE_API_BASE || "http://127.0.0.1:8000";
+export const API = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/+$/, "");
+export const API_UNAVAILABLE_MESSAGE =
+  "Can't reach the server. It may be waking up, please wait a minute and try again.";
 
 async function request(path, options = {}) {
-  const res = await fetch(`${API_BASE}${path}`, options);
+  let res;
+  try {
+    res = await fetch(`${API}${path}`, options);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(API_UNAVAILABLE_MESSAGE);
+    }
+    throw error;
+  }
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
     try {
@@ -99,5 +109,5 @@ export const api = {
     return request(`/cases/${caseId}/upload`, { method: "POST", body: form });
   },
   getReportUrl: (caseId, format = "html", tz = "Asia/Kolkata") =>
-    `${API_BASE}/cases/${caseId}/report?format=${encodeURIComponent(format)}&tz=${encodeURIComponent(tz)}`,
+    `${API}/cases/${caseId}/report?format=${encodeURIComponent(format)}&tz=${encodeURIComponent(tz)}`,
 };

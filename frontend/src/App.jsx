@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, API_UNAVAILABLE_MESSAGE } from "./api";
 import { BrowserRouter, useLocation, useNavigate } from "./router";
 import Layout from "./components/Layout";
 import CaseSidebar from "./components/CaseSidebar";
@@ -87,10 +87,8 @@ function AppShell() {
       setCases(list);
       setError("");
       return list;
-    } catch {
-      setError(
-        "We could not reach the Sync&Solve backend at http://127.0.0.1:8000. Make sure uvicorn main:app --reload is running."
-      );
+    } catch (err) {
+      setError(err.message || API_UNAVAILABLE_MESSAGE);
       return [];
     } finally {
       setCasesLoaded(true);
@@ -402,7 +400,14 @@ function AppShell() {
   // Render content
   let mainContent;
   if (!casesLoaded) {
-    mainContent = <PageSkeleton />;
+    mainContent = (
+      <>
+        <p role="status" className="mb-3 text-sm text-[#6B6358]">
+          Connecting to Sync&amp;Solve... The server may take a minute to wake up.
+        </p>
+        <PageSkeleton />
+      </>
+    );
   } else if (!activeCaseId) {
     mainContent = (
       <WelcomePage

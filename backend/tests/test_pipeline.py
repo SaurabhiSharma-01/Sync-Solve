@@ -10,7 +10,7 @@ TEST_DB = Path(__file__).parent / "_test_timeline.db"
 os.environ["TIMELINE_DB_PATH"] = str(TEST_DB)
 
 import db  # noqa: E402
-from main import app  # noqa: E402
+from main import app, on_startup  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -22,6 +22,22 @@ def clean_test_db():
     yield
     if TEST_DB.exists():
         TEST_DB.unlink()
+
+
+def test_startup_loads_demo_data_only_when_database_is_empty():
+    on_startup()
+
+    with db.get_conn() as conn:
+        cases = conn.execute("SELECT name FROM cases").fetchall()
+        event_count = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+
+    assert [row["name"] for row in cases] == ["Demo case"]
+    assert event_count > 0
+
+    on_startup()
+    with db.get_conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM cases").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == event_count
 
 
 def test_full_multi_case_pipeline():

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Optional
@@ -55,10 +56,16 @@ app = FastAPI(
     description="Sync the clocks. Solve the case. Multi-case forensic timeline workspace.",
 )
 
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
+    if origin.strip()
+]
+
+# Add the deployed Vercel URL to ALLOWED_ORIGINS in Render's environment.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -94,6 +101,11 @@ class ResolveDatePayload(BaseModel):
 @app.on_event("startup")
 def on_startup() -> None:
     init_db()
+    with get_conn() as conn:
+        if conn.execute("SELECT 1 FROM cases LIMIT 1").fetchone():
+            return
+        demo_case = create_case(conn, name="Demo case")
+    load_demo_data_for_case(demo_case["id"])
 
 
 def _require_case(conn, case_id: int):
@@ -311,6 +323,11 @@ def _serialize_case_with_counts(conn, case_id: int) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Health & Case Management Endpoints
 # ---------------------------------------------------------------------------
+
+@app.get("/")
+def root() -> dict[str, str]:
+    return {"app": "Sync&Solve API", "status": "ok"}
+
 
 @app.get("/health")
 def health() -> dict[str, str]:
