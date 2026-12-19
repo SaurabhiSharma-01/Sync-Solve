@@ -1,4 +1,3 @@
-// API client targeting FastAPI backend directly (CORS enabled) with env override
 export const API_BASE = import.meta.env.VITE_API_BASE || "http://127.0.0.1:8000";
 
 async function request(path, options = {}) {
@@ -35,17 +34,41 @@ export function buildFilterQuery(filters = {}) {
 
 export const api = {
   health: () => request("/health"),
-  loadDemo: () => request("/demo/load", { method: "POST" }),
-  resetAll: () => request("/reset", { method: "DELETE" }),
-  getSources: () => request("/sources"),
-  getEntities: () => request("/entities"),
-  getEvents: (filters) => request(`/events${buildFilterQuery(filters)}`),
-  getEventDetail: (id) => request(`/events/${id}`),
-  getGraph: (filters) => request(`/graph${buildFilterQuery(filters)}`),
-  getAnomalies: (gapMinutes = 10, conflictMinutes = 3) =>
-    request(`/anomalies?gap_minutes=${gapMinutes}&conflict_minutes=${conflictMinutes}`),
-  setSourceOffset: (sourceId, clock_offset_seconds, window_minutes) =>
-    request(`/sources/${sourceId}/offset`, {
+
+  // Case management
+  listCases: () => request("/cases"),
+  createCase: (name = "Untitled case", display_tz = "Asia/Kolkata") =>
+    request("/cases", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, display_tz }),
+    }),
+  getCase: (caseId) => request(`/cases/${caseId}`),
+  updateCase: (caseId, patch) =>
+    request(`/cases/${caseId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }),
+  duplicateCase: (caseId) =>
+    request(`/cases/${caseId}/duplicate`, { method: "POST" }),
+  deleteCase: (caseId) =>
+    request(`/cases/${caseId}`, { method: "DELETE" }),
+  restoreCase: (caseId) =>
+    request(`/cases/${caseId}/restore`, { method: "POST" }),
+
+  // Case-scoped forensic endpoints
+  loadDemo: (caseId) => request(`/cases/${caseId}/demo/load`, { method: "POST" }),
+  resetCase: (caseId) => request(`/cases/${caseId}/reset`, { method: "DELETE" }),
+  getSources: (caseId) => request(`/cases/${caseId}/sources`),
+  getEntities: (caseId) => request(`/cases/${caseId}/entities`),
+  getEvents: (caseId, filters) => request(`/cases/${caseId}/events${buildFilterQuery(filters)}`),
+  getEventDetail: (caseId, id) => request(`/cases/${caseId}/events/${id}`),
+  getGraph: (caseId, filters) => request(`/cases/${caseId}/graph${buildFilterQuery(filters)}`),
+  getAnomalies: (caseId, gapMinutes = 10, conflictMinutes = 3) =>
+    request(`/cases/${caseId}/anomalies?gap_minutes=${gapMinutes}&conflict_minutes=${conflictMinutes}`),
+  setSourceOffset: (caseId, sourceId, clock_offset_seconds, window_minutes) =>
+    request(`/cases/${caseId}/sources/${sourceId}/offset`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -53,21 +76,28 @@ export const api = {
         window_minutes: window_minutes !== undefined ? Number(window_minutes) : undefined,
       }),
     }),
-  suggestOffset: (sourceId) => request(`/sources/${sourceId}/suggest-offset`),
-  recorrelate: (window_minutes) =>
-    request("/correlate", {
+  suggestOffset: (caseId, sourceId) =>
+    request(`/cases/${caseId}/sources/${sourceId}/suggest-offset`),
+  recorrelate: (caseId, window_minutes) =>
+    request(`/cases/${caseId}/correlate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ window_minutes: Number(window_minutes) }),
     }),
-  uploadLog: (file, source_type, default_timezone, source_name) => {
+  resolveDate: (caseId, eventId, ts_utc, label) =>
+    request(`/cases/${caseId}/events/${eventId}/resolve-date`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ts_utc, label }),
+    }),
+  uploadLog: (caseId, file, source_type, default_timezone, source_name) => {
     const form = new FormData();
     form.append("file", file);
     form.append("source_type", source_type);
     form.append("default_timezone", default_timezone);
     if (source_name) form.append("source_name", source_name);
-    return request("/upload", { method: "POST", body: form });
+    return request(`/cases/${caseId}/upload`, { method: "POST", body: form });
   },
-  getReportUrl: (format = "html", tz = "Asia/Kolkata") =>
-    `${API_BASE}/report?format=${encodeURIComponent(format)}&tz=${encodeURIComponent(tz)}`,
+  getReportUrl: (caseId, format = "html", tz = "Asia/Kolkata") =>
+    `${API_BASE}/cases/${caseId}/report?format=${encodeURIComponent(format)}&tz=${encodeURIComponent(tz)}`,
 };

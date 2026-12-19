@@ -1,14 +1,22 @@
-# Digital Crime Timeline Reconstructor
+# Sync&Solve
 
-**"A timeline you can trust."**
+**Sync the clocks. Solve the case.**
 
-Forensic investigators routinely ingest CSV and JSON logs from incompatible systems—different timestamp formats, missing timezones, stripped years, drifted clocks, and inconsistent field names. Most tools silently guess and sort timestamps. **Digital Crime Timeline Reconstructor** does the opposite:
+Sync&Solve turns messy logs from different systems into one trustworthy timeline. It converts every timestamp to one clock, tells you how sure it is, lets you fix wrong device clocks, and shows how the evidence connects.
 
-1. **Timestamp Confidence & Ambiguity Tracking** — every normalized event gets a confidence score (`0–1`), a transparent flag (`OK`, `EPOCH_MS`, `ASSUMED_TIMEZONE`, `ASSUMED_YEAR`, `AMBIGUOUS_DATE`, `AMBIGUOUS_DATE_RESOLVED_BY_CONTEXT`), a human-readable parsing explanation, and preserved candidate alternatives.
-2. **Live Per-Source Clock Skew Correction** — adjust any source's `clock_offset_seconds` with a slider (or one-click **Suggest** matching simultaneous events across sources) and watch the timeline reorder and links recompute live.
-3. **Interactive Crime-Board Synced with Timeline** — a dark pinboard graph (Cytoscape.js) linked by explainable red strings (`same IP 10.0.0.5`, `same location server_room within 1.0m`), synchronized bidirectionally with `vis-timeline`, plus full chain-of-custody links back to `source_file: row N` and the original raw record.
+> **Sample data only:** All bundled datasets are fictional records from a simulated evening server room incident (`rahul.k`, `priya.s`, `vikram.m`). No real personal data is used.
 
-> **Mock data only:** All bundled datasets are fictional forensic logs created for the 2026-03-14 evening server-room incident (`rahul.k`, `priya.s`, `vikram.m`). No real personal data is used.
+---
+
+## Pages (7-step case file flow)
+
+1. **Case Summary** — plain-English overview generated from the loaded files, 4 headline numbers, top 3 things to look at, and a **Load demo case** button.
+2. **Evidence** — one card per imported file with a table viewer for original rows, plus a drag-and-drop uploader for CSV or JSON files.
+3. **Fix the Times** — full table comparing what the file says vs. what was understood and how sure we are (`High`, `Fairly sure`, `Unsure`), one-click resolution buttons for dates that could mean two things (e.g. `4 March` / `3 April`), and **Device clocks** with `-/+` seconds steppers, **Suggest a fix**, and a live before/after 3-event preview.
+4. **Timeline** — clean vertical list grouped by hour (default) with inline original record expansion, plus a horizontal `vis-timeline` chart view fitted to the full incident.
+5. **Connections** — warm desk pinboard starting in **Story** mode (numbered key pins joined by red string + 5 key hub pins, under 25 pins total). Click any pin to fade unrelated items and read the plain-language connection reason.
+6. **Red Flags** — up to 5 high-signal findings (missing logs in continuous feeds and impossible movements between separate buildings), each linking straight to the timeline.
+7. **Report** — printable **Sync&Solve · Case file** preview with **Download PDF** and **Download HTML** buttons.
 
 ---
 
@@ -16,98 +24,47 @@ Forensic investigators routinely ingest CSV and JSON logs from incompatible syst
 
 ```mermaid
 flowchart LR
-    subgraph Sources["Heterogeneous Log Sources (CSV / JSON)"]
-        S1["badge_access.csv (dd/mm/yyyy 12h IST)"]
-        S2["firewall.json (ISO-8601 +00:00 / Z)"]
-        S3["cctv_events.csv (epoch s & ms, +180s fast)"]
-        S4["auth_syslog.csv (no year, no tz)"]
-        S5["phone_records.json (ambiguous dd/mm vs mm/dd)"]
+    subgraph Sources["Heterogeneous Log Files (CSV / JSON)"]
+        S1["badge_access.csv"]
+        S2["firewall.json"]
+        S3["cctv_events.csv"]
+        S4["auth_syslog.csv"]
+        S5["phone_records.json"]
     end
 
-    subgraph Backend["FastAPI Backend (Python 3.11)"]
+    subgraph Backend["FastAPI Backend (sync-and-solve)"]
         P["Parsers + field_mapping.py"]
-        N["normalizer.py (confidence + flags + alternatives)"]
-        E["extractor.py (field mapping + regex)"]
+        N["normalizer.py"]
+        E["extractor.py"]
         DB["SQLite (db.py)"]
-        C["correlator.py (links + skew suggest + anomalies)"]
-        R["report.py (HTML & PDF export)"]
+        C["correlator.py"]
+        R["report.py (HTML & PDF)"]
     end
 
-    subgraph Frontend["React + Vite + Tailwind UI"]
-        T["vis-timeline (sharp points vs fuzzy bands)"]
-        CB["Cytoscape.js Crime-Board (red strings)"]
-        D["Event Detail & Raw Provenance Drawer"]
-        CS["Clock Skew Slider & Auto-Suggest"]
-        AN["Anomalies Panel (gaps & conflicts)"]
+    subgraph Frontend["React + Vite + Tailwind (sync-and-solve)"]
+        Pages["7-Step Case File Pages"]
+        TL["vis-timeline (chart view)"]
+        CB["Cytoscape.js (Connections board)"]
     end
 
     Sources --> P --> N --> E --> DB
     DB --> C --> DB
     DB --> R
-    DB <-->|"REST JSON API"| T
-    DB <-->|"REST JSON API"| CB
-    DB <--> D
-    CS -->|"POST /sources/{id}/offset"| C
-    AN -->|"GET /anomalies"| T
+    DB <-->|"REST JSON API"| Pages
+    Pages --> TL
+    Pages --> CB
 ```
 
 ---
 
-## Folder Structure
+## Run Locally (Git Bash)
 
-```text
-Sync&Solve/
-├── backend/
-│   ├── main.py                 # FastAPI routes (CORS enabled)
-│   ├── db.py                   # SQLite schema & helpers
-│   ├── normalizer.py           # Timestamp parsing, confidence & ambiguity tracking
-│   ├── extractor.py            # Entity extraction (ip, person, device, location)
-│   ├── correlator.py           # Explainable links, offset suggestion, anomaly detector
-│   ├── report.py               # Audit-ready HTML & PDF export
-│   ├── requirements.txt
-│   ├── pytest.ini
-│   ├── parsers/
-│   │   ├── field_mapping.py    # Alias mapping -> standard event schema
-│   │   ├── csv_parser.py       # Pandas CSV reader preserving file row numbers
-│   │   └── json_parser.py      # JSON / envelope / JSONL reader
-│   ├── sample_data/            # 5 fictional messy forensic logs (16-20 rows each)
-│   │   ├── badge_access.csv
-│   │   ├── firewall.json
-│   │   ├── cctv_events.csv
-│   │   ├── auth_syslog.csv
-│   │   └── phone_records.json
-│   └── tests/
-│       ├── test_normalizer.py  # Format & flag unit tests
-│       └── test_pipeline.py    # End-to-end API integration test
-└── frontend/
-    ├── package.json
-    ├── vite.config.js
-    ├── index.html
-    └── src/
-        ├── App.jsx
-        ├── api.js
-        ├── constants.js
-        ├── index.css
-        └── components/
-            ├── TopBar.jsx
-            ├── TimelinePanel.jsx
-            ├── CrimeBoard.jsx
-            ├── DetailDrawer.jsx
-            ├── ClockSkewPanel.jsx
-            ├── AnomaliesPanel.jsx
-            └── UploadModal.jsx
-```
+### 1. Backend
 
----
-
-## Setup & Run (One Command Each)
-
-### 1. Backend (Python 3.11+)
-
-```powershell
-cd backend
+```bash
+cd "c:/Users/Saurabhi/OneDrive/Desktop/Sync&Solve/backend"
 python -m venv .venv
-.venv\Scripts\Activate.ps1
+source .venv/Scripts/activate
 pip install -r requirements.txt
 pytest
 uvicorn main:app --reload
@@ -115,47 +72,29 @@ uvicorn main:app --reload
 
 API runs at `http://127.0.0.1:8000` (interactive docs at `http://127.0.0.1:8000/docs`).
 
-### 2. Frontend (Node.js 18+)
+### 2. Frontend
 
-```powershell
-cd frontend
+```bash
+cd "c:/Users/Saurabhi/OneDrive/Desktop/Sync&Solve/frontend"
 npm install
 npm run dev
 ```
 
-Open the URL printed by Vite (default `http://localhost:5173`).
+Open `http://localhost:5173`.
 
 ---
 
-## Hackathon Demo Script (~3 minutes)
+## Demo Walkthrough (~3 minutes)
 
-1. **Load messy evidence**
-   - Click **Load Demo Data** in the top bar.
-   - Five heterogeneous logs load simultaneously into one chronology (`91` events across badge, firewall, CCTV, syslog, and phone records).
-   - Point out the color-coded source lanes on the left and the red-string pinboard on the right.
-
-2. **Show timestamp trust & ambiguity (never silently guess)**
-   - Click a **`phone_records`** event marked with **`⚠`** (e.g., `03/04/2026 21:58`).
-   - In the **Event Detail & Provenance** tab:
-     - Confidence shows **`50% · AMBIGUOUS_DATE`**.
-     - Both candidate UTC interpretations (**03 Apr 2026** and **04 Mar 2026**) are explicitly displayed.
-     - Raw JSON record shows exact chain-of-custody badge: `phone_records.json: row 3`.
-   - Click an **`auth_syslog`** event (`Mar 14 22:07:31`) — rendered as a **translucent fuzzy band** with **`40% · ASSUMED_YEAR`**, clearly documenting that year `2026` and timezone `Asia/Kolkata` were inferred.
-
-3. **Fix the drifted CCTV clock live**
-   - Open the **Clock Skew Correction** tab.
-   - Click **Suggest** on **`cctv_events`**. The backend matches simultaneous `(person, location)` pairs against `badge_access` and detects that the CCTV clock runs **~180s (3 minutes) fast**.
-   - Click **Apply -180s** (or drag the slider). Watch the orange CCTV timeline markers **shift smoothly** into alignment with badge swipes and recompute correlation links in real time.
-
-4. **Investigate anomalies (tampering & alibi conflict)**
-   - Open the **Anomalies** tab.
-   - Click the **`LOG_GAP`** anomaly (`14.0m gap in cctv_events`) — the timeline jumps straight to the red blackout zone covering `22:13–22:27 IST`, matching the exact `SIGSTOP` and data exfiltration window.
-   - Click the **`LOCATION_CONFLICT`** anomaly (`rahul.k` in `server_room` & `parking_gate` 20s apart) — shows the conflicting phone tower ping versus active server-room session.
-
-5. **Crime-Board & Bidirectional Sync + Report Export**
-   - Click any red-string connected node on the **Crime-Board** (e.g., `same IP 10.0.0.5` or `same device LAPTOP-77`) and show the timeline highlighting the matching event.
-   - Toggle **UTC / IST** in the top bar.
-   - Click **Export → HTML Report** or **PDF Report** for an audit-ready chronology containing raw values, normalized timestamps, confidence scores, and `source_file: row N`.
+1. Open **Case Summary** and click **Load demo case**. Read the plain-English summary and notice the top 3 items to review.
+2. Open **Evidence** and click **View original rows** on any file to verify every raw row is preserved untouched.
+3. Open **Fix the Times**:
+   - Click **Needs attention** to inspect the dates that could mean two things (`03/04/2026 21:58`) and pick the right date directly.
+   - Under **Device clocks**, click **Suggest a fix** on **Security camera** — it detects the clock runs about 3 minutes ahead and offers **Apply -180s** with a live before/after order preview.
+4. Open **Timeline** to read the chronological hour-by-hour list, expand any row for its original record, and toggle **Chart view** for the full-range horizontal timeline.
+5. Open **Connections** in **Story** mode, click a numbered pin or hub to fade everything else, and inspect why it connects.
+6. Open **Red Flags** to jump straight to missing logs and impossible movements.
+7. Open **Report** and click **Download PDF** or **Download HTML**.
 
 ---
 
@@ -163,14 +102,19 @@ Open the URL printed by Vite (default `http://localhost:5173`).
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| `POST` | `/upload` | Ingest CSV/JSON (`file`, `source_type`, `default_timezone`) |
-| `POST` | `/demo/load` | Reset & load the 5 mock incident logs |
-| `GET` | `/sources` | List sources with `clock_offset_seconds` and row counts |
-| `POST` | `/sources/{id}/offset` | Set clock offset, recompute `ts_utc_adjusted`, re-run correlation |
-| `GET` | `/sources/{id}/suggest-offset` | Suggest offset using matched cross-source event pairs |
-| `POST` | `/correlate` | Re-run correlation with configurable `window_minutes` |
-| `GET` | `/events` | Filter by `source`, `entity`, `from`, `to`, `min_confidence` |
-| `GET` | `/events/{id}` | Full event detail including `raw_record`, alternatives & links |
-| `GET` | `/graph` | Cytoscape nodes + red-string edges matching active filters |
-| `GET` | `/anomalies` | Detect `LOG_GAP` and `LOCATION_CONFLICT` anomalies |
-| `GET` | `/report?format=html\|pdf&tz=Asia/Kolkata` | Export printable HTML or PDF forensic report |
+| `GET` | `/cases` | List cases sorted by `last_opened_at` desc (with `event_count` and `status`) |
+| `POST` | `/cases` | Create a new empty case |
+| `PATCH` | `/cases/{id}` | Rename a case, save `last_page`, timezone choice, or filters |
+| `POST` | `/cases/{id}/duplicate` | Copy a case and all its files, events, and links |
+| `DELETE` | `/cases/{id}` | Soft-delete a case (10-second Undo window, then purged) |
+| `POST` | `/cases/{id}/restore` | Restore a recently deleted case |
+| `POST` | `/cases/{id}/upload` | Ingest CSV or JSON log files into one case |
+| `POST` | `/cases/{id}/demo/load` | Reset and load the 5 fictional sample files into a case |
+| `GET` | `/cases/{id}/sources` | List sources, row counts, continuous flag, and clock offsets |
+| `POST` | `/cases/{id}/sources/{sid}/offset` | Adjust a device clock and recompute links and red flags |
+| `GET` | `/cases/{id}/sources/{sid}/suggest-offset` | Suggest a device clock fix from matching moments |
+| `POST` | `/cases/{id}/events/{eid}/resolve-date` | Save the reviewer's chosen date for an ambiguous timestamp |
+| `GET` | `/cases/{id}/events` | List events for a case with optional filters |
+| `GET` | `/cases/{id}/graph` | Fetch nodes and connection edges for a case |
+| `GET` | `/cases/{id}/anomalies` | Detect missing logs and impossible movements for a case |
+| `GET` | `/cases/{id}/report?format=html\|pdf&tz=Asia/Kolkata` | Export the **Sync&Solve · Case file** report (marks status `report_ready`) |

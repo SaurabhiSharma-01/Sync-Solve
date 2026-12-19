@@ -29,23 +29,43 @@ def _parse_iso(ts: Optional[str]) -> Optional[datetime]:
         return None
 
 
-def _load_events_with_entities(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    event_rows = conn.execute(
-        """
-        SELECT e.*, s.name AS source_name, s.type AS source_type, s.clock_offset_seconds
-        FROM events e
-        JOIN sources s ON s.id = e.source_id
-        ORDER BY e.ts_utc_adjusted ASC, e.id ASC
-        """
-    ).fetchall()
-
-    ent_rows = conn.execute(
-        """
-        SELECT ee.event_id, en.type, en.value
-        FROM event_entities ee
-        JOIN entities en ON en.id = ee.entity_id
-        """
-    ).fetchall()
+def _load_events_with_entities(conn: sqlite3.Connection, case_id: Optional[int] = None) -> list[dict[str, Any]]:
+    if case_id is not None:
+        event_rows = conn.execute(
+            """
+            SELECT e.*, s.name AS source_name, s.type AS source_type, s.clock_offset_seconds
+            FROM events e
+            JOIN sources s ON s.id = e.source_id
+            WHERE e.case_id = ?
+            ORDER BY e.ts_utc_adjusted ASC, e.id ASC
+            """,
+            (case_id,),
+        ).fetchall()
+        ent_rows = conn.execute(
+            """
+            SELECT ee.event_id, en.type, en.value
+            FROM event_entities ee
+            JOIN entities en ON en.id = ee.entity_id
+            WHERE ee.case_id = ?
+            """,
+            (case_id,),
+        ).fetchall()
+    else:
+        event_rows = conn.execute(
+            """
+            SELECT e.*, s.name AS source_name, s.type AS source_type, s.clock_offset_seconds
+            FROM events e
+            JOIN sources s ON s.id = e.source_id
+            ORDER BY e.ts_utc_adjusted ASC, e.id ASC
+            """
+        ).fetchall()
+        ent_rows = conn.execute(
+            """
+            SELECT ee.event_id, en.type, en.value
+            FROM event_entities ee
+            JOIN entities en ON en.id = ee.entity_id
+            """
+        ).fetchall()
 
     ent_map: dict[int, list[tuple[str, str]]] = defaultdict(list)
     for er in ent_rows:
@@ -71,9 +91,9 @@ def _load_events_with_entities(conn: sqlite3.Connection) -> list[dict[str, Any]]
     return events
 
 
-def rebuild_links(conn: sqlite3.Connection, window_minutes: float = 5.0) -> int:
+def rebuild_links(conn: sqlite3.Connection, case_id: int, window_minutes: float = 5.0) -> int:
     """
-    Recompute all explainable correlation links from scratch using current
+    Recompute all explainable correlation links for a single case using current
     adjusted timestamps (reflecting any clock skew changes).
 
     Rules:
@@ -83,8 +103,8 @@ def rebuild_links(conn: sqlite3.Connection, window_minutes: float = 5.0) -> int:
       2. Same location within 5 minutes across different sources (strength 0.7)
       3. Time proximity within window_minutes across different sources (strength 0.4)
     """
-    conn.execute("DELETE FROM links;")
-    events = _load_events_with_entities(conn)
+    conn.execute("DELETE FROM links WHERE case_id = ?;", (case_id,))
+    events = _load_events_with_entities(conn, case_id=case_id)
 
     # Filter events that have valid adjusted timestamps
     timed_events = [e for e in events if e["ts_dt"] is not None]
@@ -202,11 +222,11 @@ def rebuild_links(conn: sqlite3.Connection, window_minutes: float = 5.0) -> int:
             continue
         degree[a_id] += 1
         degree[b_id] += 1
-        rows_to_insert.append((a_id, b_id, reason, float(strength)))
+        rows_to_insert.append((case_id, a_id, b_id, reason, float(strength)))
         inserted += 1
 
     conn.executemany(
-        "INSERT INTO links (event_a, event_b, reason, strength) VALUES (?, ?, ?, ?)",
+        "INSERT INTO links (case_id, event_a, event_b, reason, strength) VALUES (?, ?, ?, ?, ?)",
         rows_to_insert,
     )
     return inserted
@@ -214,28 +234,35 @@ def rebuild_links(conn: sqlite3.Connection, window_minutes: float = 5.0) -> int:
 
 def suggest_offset_for_source(
     conn: sqlite3.Connection,
+    case_id: int,
     source_id: int,
     max_pair_diff_seconds: float = 900.0,
 ) -> dict[str, Any]:
     """
     Find likely-simultaneous event pairs (same person + same location) between
-    target source and other sources, then suggest a median clock offset in seconds.
+    target source and other sources inside one case, then suggest a median clock offset in seconds.
 
     Sign convention: ts_utc_adjusted = ts_utc_original + clock_offset_seconds.
     If CCTV runs 3 minutes fast (+180s ahead), suggested_offset_seconds is -180.
     """
-    src_row = conn.execute("SELECT * FROM sources WHERE id = ?", (source_id,)).fetchone()
+    src_row = conn.execute(
+        "SELECT * FROM sources WHERE id = ? AND case_id = ?",
+        (source_id, case_id),
+    ).fetchone()
     if not src_row:
         raise ValueError(f"Source {source_id} not found")
 
-    all_events = _load_events_with_entities(conn)
+    all_events = _load_events_with_entities(conn, case_id=case_id)
     target_events = [
         e for e in all_events
         if e["source_id"] == source_id and e["ts_dt"] is not None and e["flag"] != "AMBIGUOUS_DATE"
     ]
 
     # Need original (unadjusted) timestamps for absolute suggested offset
-    orig_rows = conn.execute("SELECT id, ts_utc_original FROM events").fetchall()
+    orig_rows = conn.execute(
+        "SELECT id, ts_utc_original FROM events WHERE case_id = ?",
+        (case_id,),
+    ).fetchall()
     orig_ts_map: dict[int, Optional[datetime]] = {
         int(r["id"]): _parse_iso(r["ts_utc_original"]) for r in orig_rows
     }
@@ -379,6 +406,7 @@ def is_continuous_source(source_name: str, source_type: str) -> bool:
 
 def detect_anomalies(
     conn: sqlite3.Connection,
+    case_id: Optional[int] = None,
     gap_threshold_minutes: float = 10.0,
     conflict_window_minutes: float = 3.0,
 ) -> list[dict[str, Any]]:
@@ -389,7 +417,7 @@ def detect_anomalies(
       (b) LOCATION_CONFLICT: same person observed in different buildings/zones
           (e.g. main_building vs exterior_parking) within conflict_window_minutes.
     """
-    events = _load_events_with_entities(conn)
+    events = _load_events_with_entities(conn, case_id=case_id)
     anomalies: list[dict[str, Any]] = []
 
     # (a) Log Gaps per continuous source only

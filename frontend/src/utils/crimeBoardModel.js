@@ -1,10 +1,11 @@
-import { formatShortTime, formatTimestamp, getSourceColor } from "../constants";
+import { formatNiceTime, formatTimeOnly, getSourceStyle } from "../constants";
 
+// Muted light-theme hub colors (no neon, no dark backgrounds)
 export const HUB_TYPE_COLORS = {
-  person: { bg: "#0c2233", border: "#38bdf8", text: "#bae6fd", badge: "PERSON" },
-  ip: { bg: "#1f1636", border: "#a78bfa", text: "#ddd6fe", badge: "IP" },
-  device: { bg: "#2c1d0d", border: "#fb923c", text: "#fed7aa", badge: "DEVICE" },
-  location: { bg: "#0c281f", border: "#34d399", text: "#a7f3d0", badge: "LOC" },
+  person: { bg: "#EEF2E6", border: "#556B2F", text: "#1F1B16", badge: "PERSON" },
+  ip: { bg: "#EAF0F5", border: "#3B556E", text: "#1F1B16", badge: "IP" },
+  device: { bg: "#F7F1DF", border: "#7E5F10", text: "#1F1B16", badge: "DEVICE" },
+  location: { bg: "#F4ECF1", border: "#6A3D5C", text: "#1F1B16", badge: "PLACE" },
 };
 
 const ENTITY_LINK_STRENGTH = {
@@ -20,10 +21,9 @@ const NOISE_WORDS = new Set([
   "call_out", "call_in", "wifi_ping", "subject", "employee", "user", "event",
 ]);
 
-/** Build a crisp 3-word label from a verbose forensic event description. */
 export function makeShortLabel(description = "") {
   const cleaned = String(description)
-    .replace(/^[A-Z_]+:\s*/, "") // strip leading ACTION:
+    .replace(/^[A-Z_]+:\s*/, "")
     .replace(/\([^)]*\)/g, " ")
     .replace(/['"`]/g, "")
     .replace(/[/\\:,;]+/g, " ")
@@ -34,18 +34,16 @@ export function makeShortLabel(description = "") {
     .filter((w) => w.length > 0 && !NOISE_WORDS.has(w.toLowerCase()));
 
   const chosen = (words.length >= 2 ? words : cleaned.split(/\s+/)).slice(0, 3);
-  if (chosen.length === 0) return "Event recorded";
+  if (!chosen.length) return "Event";
   const text = chosen.join(" ");
   return text.length > 22 ? `${text.slice(0, 21)}…` : text;
 }
 
-/** Detect routine repeatable log entries that can collapse into one pin (e.g. "heartbeat x2"). */
 function getCollapseKey(ev) {
   const desc = (ev.description || "").toLowerCase();
   if (/\bheartbeat\b/.test(desc)) return `${ev.source_name}::heartbeat`;
   if (/\bhealth\b.*\bcheck\b|\bintegrity check\b/.test(desc)) return `${ev.source_name}::health_check`;
   if (/\bdhcp\b.*\b(lease|release)\b/.test(desc)) return `${ev.source_name}::dhcp`;
-  // Generic repeated identical wording ignoring numbers
   const sig = desc
     .replace(/\b\d+(?:\.\d+){3}\b/g, "<ip>")
     .replace(/\b\d+\b/g, "<n>")
@@ -57,7 +55,7 @@ function getCollapseKey(ev) {
 function getCollapseDisplayLabel(key, count, fallbackDesc) {
   if (key.endsWith("::heartbeat")) return `heartbeat x${count}`;
   if (key.endsWith("::health_check")) return `health check x${count}`;
-  if (key.endsWith("::dhcp")) return `DHCP event x${count}`;
+  if (key.endsWith("::dhcp")) return `network check x${count}`;
   return `${makeShortLabel(fallbackDesc)} x${count}`;
 }
 
@@ -81,26 +79,22 @@ function isRoutineRepeatable(ev) {
 function selectHubEntities(events, maxHubs = 5) {
   const counts = new Map();
   for (const ev of events) {
-    const seenInEvent = new Set();
+    const seen = new Set();
     for (const en of ev.entities || []) {
       const key = `${en.type}:${en.value}`;
-      if (seenInEvent.has(key)) continue;
-      seenInEvent.add(key);
-      if (!counts.has(key)) {
-        counts.set(key, { key, type: en.type, value: en.value, count: 0 });
-      }
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!counts.has(key)) counts.set(key, { key, type: en.type, value: en.value, count: 0 });
       counts.get(key).count += 1;
     }
   }
-
   const all = Array.from(counts.values()).sort((a, b) => b.count - a.count);
   if (all.length <= maxHubs) return all;
 
-  // Pick the top hub of each type first so we get a clear forensic mix (person/ip/device/location)
   const picked = [];
   const pickedKeys = new Set();
   for (const t of ["person", "ip", "device", "location"]) {
-    const top = all.find((item) => item.type === t && !pickedKeys.has(item.key));
+    const top = all.find((i) => i.type === t && !pickedKeys.has(i.key));
     if (top && picked.length < maxHubs) {
       picked.push(top);
       pickedKeys.add(top.key);
@@ -121,32 +115,32 @@ function buildStoryScore(ev, anomalyEventIds, hubKeySet) {
   const reasons = [];
   if (anomalyEventIds.has(ev.id)) {
     score += 100;
-    reasons.push("anomaly");
+    reasons.push("Red flag");
   }
   if (isDeniedOrTamper(ev)) {
     score += 90;
-    reasons.push("denied/tamper");
+    reasons.push("Blocked or tampering clue");
   }
   if (isLargeTransfer(ev)) {
     score += 85;
-    reasons.push(">10MB transfer");
+    reasons.push("Large file transfer");
   }
   if (ev.flag === "AMBIGUOUS_DATE") {
     score += 80;
-    reasons.push("ambiguous date");
+    reasons.push("Date could mean two things");
   } else if (ev.confidence < 0.5) {
     score += 60;
-    reasons.push("low confidence");
+    reasons.push("Time detail missing");
   }
   const matchedHubs = (ev.entities || []).filter((en) => hubKeySet.has(`${en.type}:${en.value}`));
   if (matchedHubs.length >= 2) {
     score += 30 + Math.min(20, matchedHubs.length * 6);
-    reasons.push(`${matchedHubs.length} key entities`);
+    reasons.push(`Mentions ${matchedHubs.length} key people, devices or places`);
   }
   const desc = (ev.description || "").toLowerCase();
-  if (/\b(usb|tar\.gz|mount|unmount|ssh|ids alert|ticket|global|block)\b/.test(desc)) {
+  if (/\b(usb|tar\.gz|mount|unmount|ssh|ids alert|ticket|block)\b/.test(desc)) {
     score += 35;
-    reasons.push("key milestone");
+    reasons.push("Key moment");
   }
   return { score, reasons, matchedHubs };
 }
@@ -166,7 +160,6 @@ function collapseEvents(rawEvents, anomalyEventIds) {
       solo.push({ primary: ev, members: [ev], collapsedLabel: null });
       continue;
     }
-
     const key = getCollapseKey(ev);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(ev);
@@ -177,7 +170,6 @@ function collapseEvents(rawEvents, anomalyEventIds) {
     if (list.length === 1) {
       out.push({ primary: list[0], members: list, collapsedLabel: null });
     } else {
-      // Collapse repeated identical entries into a single pin (e.g. "heartbeat x2")
       const sorted = [...list].sort((a, b) => (a.ts_utc_adjusted || "").localeCompare(b.ts_utc_adjusted || ""));
       out.push({
         primary: sorted[0],
@@ -186,14 +178,9 @@ function collapseEvents(rawEvents, anomalyEventIds) {
       });
     }
   }
-
   return out;
 }
 
-/**
- * Deterministically build a readable Hub-and-Spoke Crime-Board model for Cytoscape.
- * Never alters the backend DB schema.
- */
 export function buildCrimeBoardElements({
   events = [],
   anomalies = [],
@@ -208,39 +195,32 @@ export function buildCrimeBoardElements({
       nodes: [],
       edges: [],
       eventIdToPinId: new Map(),
-      stats: { pins: 0, hubs: 0, edges: 0, storyCount: 0, collapsedSaved: 0 },
+      stats: { pins: 0, hubs: 0, edges: 0, collapsedSaved: 0 },
     };
   }
 
   const anomalyEventIds = new Set();
   for (const a of anomalies || []) {
     if (a.event_id) anomalyEventIds.add(Number(a.event_id));
-    for (const rid of a.related_event_ids || []) {
-      anomalyEventIds.add(Number(rid));
-    }
+    for (const rid of a.related_event_ids || []) anomalyEventIds.add(Number(rid));
   }
 
-  // 1. Choose clear entity hubs (strictly 5 in Story Mode, up to 8 in All Evidence)
   const maxHubs = storyMode ? 5 : 8;
   const hubs = selectHubEntities(events, maxHubs);
   const hubKeySet = new Set(hubs.map((h) => h.key));
 
-  // 2. Collapse repeated events (e.g. heartbeats / DHCP leases)
   const collapsed = collapseEvents(events, anomalyEventIds);
   const collapsedSaved = events.length - collapsed.length;
 
-  // 3. Filter for Story Mode (< 25 pins) or keep all collapsed pins in All Evidence
   let activePins = collapsed.map((entry) => {
     const ev = entry.primary;
     const { score, reasons, matchedHubs } = buildStoryScore(ev, anomalyEventIds, hubKeySet);
     const isRoutine = isRoutineRepeatable(ev) && entry.members.length > 1;
-    // Always preserve collapsed routine heartbeat summaries as a single pin in Story Mode
-    const finalScore = isRoutine ? Math.max(score, 42) : score;
     return {
       ...entry,
       ev,
-      score: finalScore,
-      reasons: isRoutine && !reasons.includes("collapsed") ? ["collapsed routine", ...reasons] : reasons,
+      score: isRoutine ? Math.max(score, 42) : score,
+      reasons: isRoutine ? ["Repeated routine records grouped", ...reasons] : reasons,
       matchedHubs,
       isAnomaly: entry.members.some((m) => anomalyEventIds.has(m.id)),
       isKey:
@@ -256,17 +236,14 @@ export function buildCrimeBoardElements({
 
   if (storyMode) {
     const keyCandidates = activePins.filter((p) => p.isKey);
-    keyCandidates.sort((a, b) => b.score - a.score || (a.ev.ts_utc_adjusted || "").localeCompare(b.ev.ts_utc_adjusted || ""));
-    // Keep strictly < 25 pins (cap at 18 key pins + 5 hubs = 23 total pins)
-    const MAX_STORY_PINS = 18;
-    activePins = keyCandidates.slice(0, MAX_STORY_PINS);
-    // Guarantee deterministic chronological order for story numbering 1..N
-    activePins.sort((a, b) => (a.ev.ts_utc_adjusted || "").localeCompare(b.ev.ts_utc_adjusted || ""));
-  } else {
-    activePins.sort((a, b) => (a.ev.ts_utc_adjusted || "").localeCompare(b.ev.ts_utc_adjusted || ""));
+    keyCandidates.sort(
+      (a, b) => b.score - a.score || (a.ev.ts_utc_adjusted || "").localeCompare(b.ev.ts_utc_adjusted || "")
+    );
+    // Keep strictly under 25 total pins (18 story pins + 5 hubs = 23 pins)
+    activePins = keyCandidates.slice(0, 18);
   }
+  activePins.sort((a, b) => (a.ev.ts_utc_adjusted || "").localeCompare(b.ev.ts_utc_adjusted || ""));
 
-  // Compute median incident timestamp to isolate month-away AMBIGUOUS_DATE outliers cleanly
   const validMs = activePins
     .filter((p) => p.ev.ts_utc_adjusted && p.ev.flag !== "AMBIGUOUS_DATE")
     .map((p) => new Date(p.ev.ts_utc_adjusted).getTime())
@@ -277,19 +254,16 @@ export function buildCrimeBoardElements({
   const mainSpanMs = Math.max(maxMainMs - minMainMs, 15 * 60 * 1000);
   const medianMs = validMs.length ? validMs[Math.floor(validMs.length / 2)] : minMainMs;
 
-  // Deterministic canvas geometry (zero random force layout!)
   const HUB_X = 95;
-  const X_AMBIGUOUS = 285;
-  const X_START = 435;
-  const X_END = storyMode ? 1540 : 2150;
-  const LANE_HEIGHT = 128;
+  const X_AMBIGUOUS = 295;
+  const X_START = 460;
+  const X_END = storyMode ? 1560 : 2160;
+  const LANE_HEIGHT = 132;
 
-  // Build entity hub nodes (left column, evenly spaced swim-lanes)
   const hubNodes = hubs.map((h, idx) => {
     const style = HUB_TYPE_COLORS[h.type] || HUB_TYPE_COLORS.person;
-    const w = Math.min(148, Math.max(106, 92 + h.count * 1.4));
-    const hPx = Math.min(54, Math.max(40, 34 + h.count * 0.45));
-    const y = idx * LANE_HEIGHT + 60;
+    const width = Math.min(156, Math.max(114, 96 + h.count * 1.4));
+    const height = Math.min(58, Math.max(44, 38 + h.count * 0.45));
     return {
       data: {
         id: `hub:${h.key}`,
@@ -299,27 +273,23 @@ export function buildCrimeBoardElements({
         hubValue: h.value,
         count: h.count,
         label: `${style.badge}: ${h.value}\n(${h.count} events)`,
-        tooltip: `${h.type.toUpperCase()} HUB: ${h.value} — connected to ${h.count} events`,
+        plainSummary: `${h.value} is mentioned in ${h.count} records across this case.`,
         bgColor: style.bg,
         borderColor: style.border,
         textColor: style.text,
-        width: w,
-        height: hPx,
-        laneIndex: idx,
+        width,
+        height,
       },
-      position: { x: HUB_X, y },
+      position: { x: HUB_X, y: idx * LANE_HEIGHT + 70 },
     };
   });
 
-  // Track placed card positions per lane to prevent overlaps deterministically
-  const placedPositions = [];
   const laneByHubKey = new Map(hubs.map((h, idx) => [h.key, idx]));
-
+  const placedPositions = [];
   const eventNodes = [];
   const eventIdToPinId = new Map();
   const hubEdges = [];
   const storyEdges = [];
-
   let ambCounter = 0;
 
   activePins.forEach((pin, index) => {
@@ -330,7 +300,6 @@ export function buildCrimeBoardElements({
     const tsMs = ev.ts_utc_adjusted ? new Date(ev.ts_utc_adjusted).getTime() : medianMs;
     const isOutlierDate = ev.flag === "AMBIGUOUS_DATE" || Math.abs(tsMs - medianMs) > 24 * 3600 * 1000;
 
-    // X coordinate = time (adjusted UTC); month-away ambiguous pins sit in a clean left gutter
     let x;
     if (isOutlierDate) {
       x = X_AMBIGUOUS;
@@ -339,74 +308,62 @@ export function buildCrimeBoardElements({
       x = X_START + ratio * (X_END - X_START);
     }
 
-    // Y coordinate = swim-lane of primary connected hub (ip/device/person/location)
     const primaryHub = [...pin.matchedHubs].sort((a, b) => {
       const order = { device: 0, ip: 1, location: 2, person: 3 };
       return (order[a.type] ?? 9) - (order[b.type] ?? 9);
     })[0];
 
     const baseLane = primaryHub ? (laneByHubKey.get(`${primaryHub.type}:${primaryHub.value}`) ?? 0) : index % Math.max(1, hubs.length);
-    let y = isOutlierDate ? ambCounter++ * 95 + 80 : baseLane * LANE_HEIGHT + 60;
+    let y = isOutlierDate ? ambCounter++ * 96 + 85 : baseLane * LANE_HEIGHT + 70;
 
-    // Deterministic anti-overlap stagger
     let attempts = 0;
     while (
       attempts < 10 &&
-      placedPositions.some((pos) => Math.abs(pos.x - x) < 126 && Math.abs(pos.y - y) < 56)
+      placedPositions.some((pos) => Math.abs(pos.x - x) < 132 && Math.abs(pos.y - y) < 58)
     ) {
       attempts += 1;
       const dir = attempts % 2 === 1 ? 1 : -1;
-      const step = Math.ceil(attempts / 2) * 58;
-      y = (isOutlierDate ? (ambCounter - 1) * 95 + 80 : baseLane * LANE_HEIGHT + 60) + dir * step;
+      y = (isOutlierDate ? (ambCounter - 1) * 96 + 85 : baseLane * LANE_HEIGHT + 70) + dir * Math.ceil(attempts / 2) * 60;
     }
     placedPositions.push({ x, y });
 
-    const col = getSourceColor(ev.source_name);
-    const isAmb = ev.flag === "AMBIGUOUS_DATE" || ev.flag === "AMBIGUOUS_DATE_RESOLVED_BY_CONTEXT";
-    const hhmm = formatShortTime(ev.ts_utc_adjusted, displayTz).slice(0, 5);
+    const st = getSourceStyle(ev.source_name);
+    const isAmb = ev.flag === "AMBIGUOUS_DATE";
+    const timeLabel = formatTimeOnly(ev.ts_utc_adjusted, displayTz);
     const shortWords = pin.collapsedLabel || makeShortLabel(ev.description);
-    const storyNum = storyMode ? `#${index + 1} ` : "";
-    const iconPrefix = isAmb ? "⚠ " : pin.isAnomaly ? "❗ " : "";
+    const storyPrefix = storyMode ? `${index + 1}. ` : "";
 
     eventNodes.push({
       data: {
         id: pinId,
         nodeKind: "event",
         event_id: ev.id,
-        event_ids: pin.members.map((m) => m.id),
         storyIndex: storyMode ? index + 1 : null,
         source_name: ev.source_name,
-        label: `${storyNum}${iconPrefix}${hhmm}\n${shortWords}`,
-        tooltip: [
-          `${storyMode ? `#${index + 1} ` : ""}[${ev.source_name}] ${formatTimestamp(ev.ts_utc_adjusted, displayTz)} (${displayTz})`,
-          ev.description,
-          `Confidence: ${Math.round(ev.confidence * 100)}% (${ev.flag})`,
-          `Origin: ${ev.source_file} : row ${ev.source_row}`,
-          pin.members.length > 1 ? `Collapsed ${pin.members.length} similar events` : "",
-          pin.reasons.length ? `Key reason: ${pin.reasons.join(", ")}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n"),
-        bgColor: isAmb ? "#2b200c" : pin.isAnomaly ? "#2e1217" : "#151c28",
-        borderColor: isAmb ? "#f59e0b" : pin.isAnomaly ? "#ef4444" : col.hex,
-        textColor: "#f8fafc",
+        sourceLabel: st.label,
+        timeFormatted: formatNiceTime(ev.ts_utc_adjusted, displayTz, true),
+        description: ev.description,
+        whyKey: pin.reasons.join(" · ") || "Connected to key people, devices, or places",
+        origin: `${ev.source_file}, row ${ev.source_row}`,
+        label: `${storyPrefix}${timeLabel}\n${shortWords}`,
+        bgColor: isAmb ? "#FBF4E4" : pin.isAnomaly ? "#FDF2F1" : "#FFFFFF",
+        borderColor: isAmb ? "#B7791F" : pin.isAnomaly ? "#B3261E" : st.color,
+        textColor: "#1F1B16",
         isAnomaly: pin.isAnomaly,
         isAmbiguous: isAmb,
-        isCollapsed: pin.members.length > 1,
-        confidence: ev.confidence,
-        flag: ev.flag,
+        collapsedCount: pin.members.length,
       },
       position: { x, y },
     });
 
-    // Hub-and-spoke edges: one edge per event-entity pair for active hubs
-    const seenEdgeHubs = new Set();
+    const seenHubs = new Set();
     for (const en of ev.entities || []) {
       const hKey = `${en.type}:${en.value}`;
-      if (!hubKeySet.has(hKey) || seenEdgeHubs.has(hKey)) continue;
-      seenEdgeHubs.add(hKey);
+      if (!hubKeySet.has(hKey) || seenHubs.has(hKey)) continue;
+      seenHubs.add(hKey);
       const strength = ENTITY_LINK_STRENGTH[en.type] ?? 0.75;
       if (strength < minStrength) continue;
+      const typeWord = en.type === "ip" ? "IP" : en.type === "location" ? "place" : en.type;
       hubEdges.push({
         data: {
           id: `ent:${pinId}->${hKey}`,
@@ -414,17 +371,13 @@ export function buildCrimeBoardElements({
           target: pinId,
           kind: "entity",
           label: en.value,
-          reason: `${en.type}: ${en.value}`,
+          reason: `Both mention ${typeWord} ${en.value}`,
           strength,
-          lineColor: HUB_TYPE_COLORS[en.type]?.border || "#94a3b8",
-          width: strength >= 0.9 ? 1.8 : 1.3,
-          lineStyle: "solid",
-          opacity: 0.42,
+          lineColor: HUB_TYPE_COLORS[en.type]?.border || "#6B6358",
         },
       });
     }
 
-    // Story Mode red string connecting consecutive pins 1 -> 2 -> ... -> N
     if (storyMode && index > 0) {
       const prevPinId = `pin:${activePins[index - 1].ev.id}`;
       storyEdges.push({
@@ -434,23 +387,19 @@ export function buildCrimeBoardElements({
           target: pinId,
           kind: "story_path",
           label: `${index}→${index + 1}`,
-          reason: `Crime path step #${index} → #${index + 1}`,
+          reason: `Happened right after step ${index} in the story`,
           strength: 1.0,
-          lineColor: "#ef4444",
-          width: 2.5,
-          lineStyle: "solid",
-          opacity: 0.85,
+          lineColor: "#B3261E",
         },
       });
     }
   });
 
-  // Optional event-to-event time-proximity edges (OFF by default!)
   const proximityEdges = [];
   if (showProximity) {
     const seenPairs = new Set();
     for (const e of rawGraphEdges || []) {
-      if (Number(e.strength) >= 0.7) continue; // only time-proximity edges
+      if (Number(e.strength) >= 0.7) continue;
       const pinA = eventIdToPinId.get(Number(e.source));
       const pinB = eventIdToPinId.get(Number(e.target));
       if (!pinA || !pinB || pinA === pinB) continue;
@@ -463,30 +412,23 @@ export function buildCrimeBoardElements({
           source: pinA,
           target: pinB,
           kind: "proximity",
-          label: e.reason,
-          reason: e.reason,
+          label: "Close in time",
+          reason: "Occurred close together in time across two files",
           strength: Number(e.strength),
-          lineColor: "#94a3b8",
-          width: 1.1,
-          lineStyle: "dashed",
-          opacity: 0.5,
+          lineColor: "#6B6358",
         },
       });
     }
   }
 
-  const allNodes = [...hubNodes, ...eventNodes];
-  const allEdges = [...hubEdges, ...storyEdges, ...proximityEdges];
-
   return {
-    nodes: allNodes,
-    edges: allEdges,
+    nodes: [...hubNodes, ...eventNodes],
+    edges: [...hubEdges, ...storyEdges, ...proximityEdges],
     eventIdToPinId,
     stats: {
       pins: eventNodes.length,
       hubs: hubNodes.length,
-      edges: allEdges.length,
-      storyCount: storyMode ? eventNodes.length : 0,
+      edges: hubEdges.length + storyEdges.length + proximityEdges.length,
       collapsedSaved,
     },
   };

@@ -1,22 +1,29 @@
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ["./index.html", "./src/**/*.{js,jsx,ts,tsx}"],
-  darkMode: "class",
   theme: {
     extend: {
       fontFamily: {
-        mono: ["ui-monospace", "SFMono-Regular", "Menlo", "Monaco", "Consolas", "monospace"],
+        serif: ['"Source Serif 4"', "Georgia", "Cambria", "serif"],
+        sans: ['"Inter"', "-apple-system", "BlinkMacSystemFont", '"Segoe UI"', "sans-serif"],
+        mono: ['"IBM Plex Mono"', "ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
       },
       colors: {
-        noir: {
-          950: "#07090e",
-          900: "#0b0e14",
-          850: "#10141d",
-          800: "#151b26",
-          700: "#202938",
-          600: "#2e3a50",
-        },
-        string: "#ef4444",
+        paper: "#F4EFE6",
+        card: "#FFFFFF",
+        ink: "#1F1B16",
+        muted: "#6B6358",
+        manila: "#E3D3AE",
+        line: "#D9D0BF",
+        alert: "#B3261E",
+        ok: "#2F6B3F",
+        warn: "#B7791F",
+      },
+      borderRadius: {
+        card: "12px",
+      },
+      boxShadow: {
+        paper: "0 1px 2px rgba(31, 27, 22, 0.06), 0 4px 12px rgba(31, 27, 22, 0.04)",
       },
     },
   },

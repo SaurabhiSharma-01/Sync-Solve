@@ -1,404 +1,559 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Clock, FileSearch } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import TopBar from "./components/TopBar";
-import TimelinePanel from "./components/TimelinePanel";
-import CrimeBoard from "./components/CrimeBoard";
-import DetailDrawer from "./components/DetailDrawer";
-import ClockSkewPanel from "./components/ClockSkewPanel";
-import AnomaliesPanel from "./components/AnomaliesPanel";
-import UploadModal from "./components/UploadModal";
+import { BrowserRouter, useLocation, useNavigate } from "./router";
+import Layout from "./components/Layout";
+import CaseSidebar from "./components/CaseSidebar";
+import { DeleteCaseDialog, HelpDialog, NewCaseDialog } from "./components/CaseDialogs";
+import { PageSkeleton } from "./components/Skeleton";
+import { casePath, parseCaseRoute } from "./constants";
+import WelcomePage from "./pages/WelcomePage";
+import CaseSummaryPage from "./pages/CaseSummaryPage";
+import EvidencePage from "./pages/EvidencePage";
+import FixTimesPage from "./pages/FixTimesPage";
+import TimelinePage from "./pages/TimelinePage";
+import ConnectionsPage from "./pages/ConnectionsPage";
+import RedFlagsPage from "./pages/RedFlagsPage";
+import ReportPage from "./pages/ReportPage";
 
-export default function App() {
+function AppShell() {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const route = parseCaseRoute(pathname);
+  const activeCaseId = route.caseId;
+  const activeSlug = route.slug || "summary";
+
+  const [cases, setCases] = useState([]);
+  const [casesLoaded, setCasesLoaded] = useState(false);
+
+  // Per-case in-memory state (wiped cleanly whenever activeCaseId changes)
+  const [activeCase, setActiveCase] = useState(null);
   const [sources, setSources] = useState([]);
   const [entities, setEntities] = useState([]);
   const [events, setEvents] = useState([]);
   const [graph, setGraph] = useState({ nodes: [], edges: [] });
   const [anomalies, setAnomalies] = useState([]);
-
-  const [filters, setFilters] = useState({
-    source: "",
-    entity: "",
-    from: "",
-    to: "",
-    min_confidence: 0,
-  });
-  const [displayTz, setDisplayTz] = useState("Asia/Kolkata");
-  const [correlationWindow, setCorrelationWindow] = useState(5);
-
-  const [selectedEventId, setSelectedEventId] = useState(null);
-  const [selectedDetail, setSelectedDetail] = useState(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [highlightedEventIds, setHighlightedEventIds] = useState([]);
-  const [focusRequest, setFocusRequest] = useState(null);
-
-  const [bottomTab, setBottomTab] = useState("detail"); // "detail" | "skew" | "anomalies"
-  const [uploadOpen, setUploadOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [busySourceId, setBusySourceId] = useState(null);
   const [suggestions, setSuggestions] = useState({});
-  const [toast, setToast] = useState(null);
-  const windowTimerRef = useRef(null);
+  const [savedFilters, setSavedFilters] = useState({});
+  const [displayTz, setDisplayTz] = useState("Asia/Kolkata");
 
-  const showToast = useCallback((message, tone = "info") => {
-    setToast({ message, tone });
+  const [caseLoading, setCaseLoading] = useState(false);
+  const [loadingDemo, setLoadingDemo] = useState(false);
+  const [busySourceId, setBusySourceId] = useState(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [savedIndicator, setSavedIndicator] = useState(false);
+
+  // Sidebar & dialogs
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [newCaseOpen, setNewCaseOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [undoToast, setUndoToast] = useState(null);
+
+  const loadSeqRef = useRef(0);
+  const savedTimerRef = useRef(null);
+  const undoTimerRef = useRef(null);
+  const lastSavedPageRef = useRef("");
+  const searchInputRef = useRef(null);
+
+  const flashSaved = useCallback(() => {
+    setSavedIndicator(true);
+    if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = setTimeout(() => setSavedIndicator(false), 1800);
+  }, []);
+
+  const flashNotice = useCallback((msg) => {
+    setNotice(msg);
     setTimeout(() => {
-      setToast((prev) => (prev?.message === message ? null : prev));
-    }, 3600);
+      setNotice((prev) => (prev === msg ? "" : prev));
+    }, 3800);
   }, []);
 
-  const refreshData = useCallback(
-    async (activeFilters = filters) => {
-      try {
-        const [srcs, ents, evs, gr, anoms] = await Promise.all([
-          api.getSources(),
-          api.getEntities(),
-          api.getEvents(activeFilters),
-          api.getGraph(activeFilters),
-          api.getAnomalies(10, 3),
-        ]);
-        setSources(srcs);
-        setEntities(ents);
-        setEvents(evs);
-        setGraph(gr);
-        setAnomalies(anoms);
-        if (gr?.window_minutes) {
-          setCorrelationWindow(gr.window_minutes);
-        }
-      } catch (err) {
-        showToast(`Backend unreachable: ${err.message}`, "error");
-      }
-    },
-    [filters, showToast]
-  );
-
-  // Initial load on mount
-  useEffect(() => {
-    refreshData(filters);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Refetch filtered views whenever filters change
-  useEffect(() => {
-    const t = setTimeout(() => {
-      Promise.all([api.getEvents(filters), api.getGraph(filters)])
-        .then(([evs, gr]) => {
-          setEvents(evs);
-          setGraph(gr);
-        })
-        .catch(() => {});
-    }, 150);
-    return () => clearTimeout(t);
-  }, [filters]);
-
-  // Load detail provenance when selectedEventId changes (pass null to clear focus/selection)
-  const handleSelectEvent = useCallback(async (eventId, shouldFocus = false) => {
-    if (eventId === null || eventId === undefined) {
-      setSelectedEventId(null);
-      setSelectedDetail(null);
-      setHighlightedEventIds([]);
-      return;
-    }
-    setSelectedEventId(eventId);
-    setBottomTab("detail");
-    setDetailLoading(true);
-    if (shouldFocus) {
-      setFocusRequest({ eventId, nonce: Date.now() });
-    }
-    try {
-      const detail = await api.getEventDetail(eventId);
-      setSelectedDetail(detail);
-    } catch (err) {
-      showToast(err.message, "error");
-    } finally {
-      setDetailLoading(false);
-    }
-  }, [showToast]);
-
-  const handleLoadDemo = async () => {
-    setLoading(true);
-    setSuggestions({});
-    setHighlightedEventIds([]);
-    try {
-      const res = await api.loadDemo();
-      await refreshData({ source: "", entity: "", from: "", to: "", min_confidence: 0 });
-      setFilters({ source: "", entity: "", from: "", to: "", min_confidence: 0 });
-      setSelectedEventId(null);
-      setSelectedDetail(null);
-      showToast(
-        `Loaded ${res.sources_loaded} sources · ${res.total_events} events · ${res.total_links} links · ${res.anomaly_count} anomalies`,
-        "success"
-      );
-    } catch (err) {
-      showToast(`Failed to load demo: ${err.message}`, "error");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleUpload = async (file, sourceType, defaultTz, sourceName) => {
-    const res = await api.uploadLog(file, sourceType, defaultTz, sourceName);
-    await refreshData(filters);
-    showToast(
-      `Ingested ${res.ingested_count} rows from ${res.source_file} (${res.flagged_count} flagged)`,
-      "success"
-    );
-  };
-
-  const handleReset = async () => {
-    if (!window.confirm("Clear all loaded forensic logs and links?")) return;
-    await api.resetAll();
+  const clearInMemoryCaseData = useCallback(() => {
+    setActiveCase(null);
     setSources([]);
     setEntities([]);
     setEvents([]);
     setGraph({ nodes: [], edges: [] });
     setAnomalies([]);
     setSuggestions({});
-    setSelectedEventId(null);
-    setSelectedDetail(null);
-    setHighlightedEventIds([]);
-    showToast("Database cleared.", "info");
+    setSavedFilters({});
+  }, []);
+
+  const fetchCasesList = useCallback(async () => {
+    try {
+      const list = await api.listCases();
+      setCases(list);
+      setError("");
+      return list;
+    } catch {
+      setError(
+        "We could not reach the Sync&Solve backend at http://127.0.0.1:8000. Make sure uvicorn main:app --reload is running."
+      );
+      return [];
+    } finally {
+      setCasesLoaded(true);
+    }
+  }, []);
+
+  const fetchCaseData = useCallback(
+    async (caseId, markOpened = false) => {
+      const seq = ++loadSeqRef.current;
+      try {
+        const [caseObj, srcs, ents, evs, gr, anoms] = await Promise.all([
+          markOpened ? api.getCase(caseId) : api.updateCase(caseId, {}),
+          api.getSources(caseId),
+          api.getEntities(caseId),
+          api.getEvents(caseId, {}),
+          api.getGraph(caseId, {}),
+          api.getAnomalies(caseId, 10, 3),
+        ]);
+        if (seq !== loadSeqRef.current) return; // Ignore stale response after case switch
+        setActiveCase(caseObj);
+        setSources(srcs);
+        setEntities(ents);
+        setEvents(evs);
+        setGraph(gr);
+        setAnomalies(anoms);
+        setDisplayTz(caseObj.display_tz || "Asia/Kolkata");
+        setSavedFilters(caseObj.filters || {});
+        setCases((prev) =>
+          prev
+            .map((c) => (c.id === caseObj.id ? caseObj : c))
+            .sort((a, b) => (b.last_opened_at || "").localeCompare(a.last_opened_at || ""))
+        );
+        setError("");
+      } catch (err) {
+        if (seq !== loadSeqRef.current) return;
+        setError(err.message || "Could not load this case.");
+      }
+    },
+    []
+  );
+
+  // Initial mount: load cases
+  useEffect(() => {
+    fetchCasesList();
+  }, [fetchCasesList]);
+
+  // Root "/" redirects to last opened case if any exist
+  useEffect(() => {
+    if (!casesLoaded) return;
+    if (activeCaseId === null && cases.length > 0) {
+      const latest = cases[0];
+      navigate(casePath(latest.id, latest.last_page || "summary"), { replace: true });
+    }
+  }, [casesLoaded, activeCaseId, cases, navigate]);
+
+  // Whenever activeCaseId changes, clear ALL in-memory state first then load the new case
+  useEffect(() => {
+    if (!activeCaseId) {
+      clearInMemoryCaseData();
+      lastSavedPageRef.current = "";
+      return;
+    }
+    clearInMemoryCaseData();
+    setCaseLoading(true);
+    lastSavedPageRef.current = `${activeCaseId}:${activeSlug}`;
+    fetchCaseData(activeCaseId, true).finally(() => {
+      setCaseLoading(false);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCaseId]);
+
+  // Save last_page whenever user navigates between the 7 steps inside the active case
+  useEffect(() => {
+    if (!activeCaseId || !activeCase || activeCase.id !== activeCaseId) return;
+    const key = `${activeCaseId}:${activeSlug}`;
+    if (lastSavedPageRef.current === key || activeCase.last_page === activeSlug) {
+      lastSavedPageRef.current = key;
+      return;
+    }
+    lastSavedPageRef.current = key;
+    api
+      .updateCase(activeCaseId, { last_page: activeSlug })
+      .then((updated) => {
+        setActiveCase(updated);
+        setCases((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+        flashSaved();
+      })
+      .catch(() => {});
+  }, [activeCaseId, activeSlug, activeCase, flashSaved]);
+
+  // Keyboard shortcuts: Ctrl/Cmd+K focuses search, Esc closes drawer & dialogs
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (window.innerWidth < 900) {
+          setDrawerOpen(true);
+        } else if (sidebarCollapsed) {
+          setSidebarCollapsed(false);
+        }
+        setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 40);
+      } else if (e.key === "Escape") {
+        setDrawerOpen(false);
+        setNewCaseOpen(false);
+        setHelpOpen(false);
+        setDeleteTarget(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [sidebarCollapsed]);
+
+  // Handlers: Cases CRUD
+  const handleCreateCase = async (name) => {
+    try {
+      const created = await api.createCase(name, displayTz);
+      setCases((prev) => [created, ...prev]);
+      flashSaved();
+      navigate(casePath(created.id, "summary"));
+    } catch (err) {
+      setError(err.message || "Could not create case.");
+    }
+  };
+
+  const handleSelectCase = (c) => {
+    navigate(casePath(c.id, c.last_page || "summary"));
+  };
+
+  const handleRenameCase = async (caseId, newName) => {
+    try {
+      const updated = await api.updateCase(caseId, { name: newName });
+      setCases((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      if (activeCaseId === caseId) setActiveCase(updated);
+      flashSaved();
+    } catch (err) {
+      setError(err.message || "Could not rename case.");
+    }
+  };
+
+  const handleDuplicateCase = async (target) => {
+    try {
+      const dup = await api.duplicateCase(target.id);
+      setCases((prev) => [dup, ...prev]);
+      flashNotice(`Created copy: "${dup.name}".`);
+      navigate(casePath(dup.id, dup.last_page || "summary"));
+    } catch (err) {
+      setError(err.message || "Could not duplicate case.");
+    }
+  };
+
+  const handleConfirmDeleteCase = async (target) => {
+    setDeleteTarget(null);
+    try {
+      await api.deleteCase(target.id);
+      const remaining = cases.filter((c) => c.id !== target.id);
+      setCases(remaining);
+
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+      setUndoToast({ caseId: target.id, name: target.name });
+      undoTimerRef.current = setTimeout(() => {
+        setUndoToast(null);
+      }, 10_000);
+
+      if (activeCaseId === target.id) {
+        clearInMemoryCaseData();
+        if (remaining.length > 0) {
+          navigate(casePath(remaining[0].id, remaining[0].last_page || "summary"), { replace: true });
+        } else {
+          navigate("/", { replace: true });
+        }
+      }
+    } catch (err) {
+      setError(err.message || "Could not delete case.");
+    }
+  };
+
+  const handleUndoDelete = async () => {
+    if (!undoToast) return;
+    const { caseId } = undoToast;
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    setUndoToast(null);
+    try {
+      const restored = await api.restoreCase(caseId);
+      setCases((prev) =>
+        [restored, ...prev.filter((c) => c.id !== restored.id)].sort((a, b) =>
+          (b.last_opened_at || "").localeCompare(a.last_opened_at || "")
+        )
+      );
+      flashNotice(`Restored "${restored.name}".`);
+      navigate(casePath(restored.id, restored.last_page || "summary"));
+    } catch (err) {
+      setError(err.message || "Could not undo delete.");
+    }
+  };
+
+  const handleStartDemoFromWelcome = async () => {
+    setLoadingDemo(true);
+    try {
+      const created = await api.createCase("Demo case", "Asia/Kolkata");
+      await api.loadDemo(created.id);
+      const list = await fetchCasesList();
+      setCases(list);
+      navigate(casePath(created.id, "summary"));
+    } catch (err) {
+      setError(err.message || "Could not load demo case.");
+    } finally {
+      setLoadingDemo(false);
+    }
+  };
+
+  // Handlers: Case-scoped actions
+  const handleDisplayTzChange = async (newTz) => {
+    setDisplayTz(newTz);
+    if (!activeCaseId) return;
+    try {
+      const updated = await api.updateCase(activeCaseId, { display_tz: newTz });
+      setActiveCase(updated);
+      setCases((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      flashSaved();
+    } catch {
+      // Keep local choice even if save fails momentarily
+    }
+  };
+
+  const handleSaveFilters = async (nextFilters) => {
+    setSavedFilters(nextFilters);
+    if (!activeCaseId) return;
+    try {
+      const updated = await api.updateCase(activeCaseId, { filters: nextFilters });
+      setActiveCase(updated);
+      flashSaved();
+    } catch {
+      // silent
+    }
+  };
+
+  const handleLoadDemoInCase = async () => {
+    if (!activeCaseId) return;
+    setLoadingDemo(true);
+    setSuggestions({});
+    try {
+      const res = await api.loadDemo(activeCaseId);
+      await fetchCaseData(activeCaseId, false);
+      flashSaved();
+      flashNotice(`Loaded ${res.sources_loaded} demo files (${res.total_events} events).`);
+    } catch (err) {
+      setError(err.message || "Could not load demo files.");
+    } finally {
+      setLoadingDemo(false);
+    }
+  };
+
+  const handleUploadFile = async (file, sourceType, defaultTz, sourceName) => {
+    if (!activeCaseId) return;
+    const res = await api.uploadLog(activeCaseId, file, sourceType, defaultTz, sourceName);
+    await fetchCaseData(activeCaseId, false);
+    flashSaved();
+    flashNotice(`Added ${res.source_file} (${res.ingested_count} rows converted to one clock).`);
   };
 
   const handleApplyOffset = async (sourceId, offsetSeconds) => {
+    if (!activeCaseId) return;
     setBusySourceId(sourceId);
     try {
-      const res = await api.setSourceOffset(sourceId, offsetSeconds, correlationWindow);
-      await refreshData(filters);
-      if (selectedEventId) {
-        const updated = await api.getEventDetail(selectedEventId).catch(() => null);
-        if (updated) setSelectedDetail(updated);
-      }
-      showToast(
-        `${res.source.name}: offset ${offsetSeconds >= 0 ? "+" : ""}${offsetSeconds}s · ${res.link_count} links recomputed · ${res.anomaly_count} anomalies`,
-        "success"
-      );
+      await api.setSourceOffset(activeCaseId, sourceId, offsetSeconds);
+      await fetchCaseData(activeCaseId, false);
+      flashSaved();
     } catch (err) {
-      showToast(err.message, "error");
+      setError(err.message || "Could not adjust device clock.");
     } finally {
       setBusySourceId(null);
     }
   };
 
   const handleSuggestOffset = async (sourceId) => {
+    if (!activeCaseId) return;
     setBusySourceId(sourceId);
     try {
-      const sug = await api.suggestOffset(sourceId);
+      const sug = await api.suggestOffset(activeCaseId, sourceId);
       setSuggestions((prev) => ({ ...prev, [sourceId]: sug }));
-      showToast(sug.message, "info");
     } catch (err) {
-      showToast(err.message, "error");
+      setError(err.message || "Could not check this device clock.");
     } finally {
       setBusySourceId(null);
     }
   };
 
-  const handleCorrelationWindowChange = (newWin) => {
-    setCorrelationWindow(newWin);
-    if (windowTimerRef.current) clearTimeout(windowTimerRef.current);
-    windowTimerRef.current = setTimeout(async () => {
-      try {
-        const res = await api.recorrelate(newWin);
-        const gr = await api.getGraph(filters);
-        setGraph(gr);
-        showToast(`Re-correlated with window ${newWin}m → ${res.link_count} links`, "info");
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    }, 300);
-  };
-
-  const handleJumpToAnomaly = (anom) => {
-    const ids = anom.related_event_ids || [anom.event_id];
-    setHighlightedEventIds(ids);
-    const targetId = anom.event_id || ids[0];
-    if (targetId) {
-      handleSelectEvent(targetId, true);
+  const handleResolveDate = async (eventId, tsUtc, label) => {
+    if (!activeCaseId) return;
+    try {
+      await api.resolveDate(activeCaseId, eventId, tsUtc, label);
+      await fetchCaseData(activeCaseId, false);
+      flashSaved();
+      flashNotice(`Saved date choice: ${label}.`);
+    } catch (err) {
+      setError(err.message || "Could not save date choice.");
     }
   };
 
-  const handleExport = (fmt) => {
-    const url = api.getReportUrl(fmt, displayTz);
-    window.open(url, "_blank", "noopener,noreferrer");
+  const handleReportExported = async () => {
+    if (!activeCaseId) return;
+    await fetchCaseData(activeCaseId, false);
+    flashSaved();
   };
 
-  const stats = useMemo(
-    () => ({
-      events: events.length,
-      links: graph?.edges?.length || 0,
-      ambiguous: events.filter((e) => e.flag === "AMBIGUOUS_DATE").length,
-      anomalies: anomalies.length,
-    }),
-    [events, graph, anomalies]
-  );
-
-  return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-noir-950 text-slate-100">
-      <TopBar
+  // Render content
+  let mainContent;
+  if (!casesLoaded) {
+    mainContent = <PageSkeleton />;
+  } else if (!activeCaseId) {
+    mainContent = (
+      <WelcomePage
+        onStartFirstCase={() => setNewCaseOpen(true)}
+        onLoadDemoCase={handleStartDemoFromWelcome}
+        loadingDemo={loadingDemo}
+      />
+    );
+  } else if (caseLoading && !activeCase) {
+    mainContent = <PageSkeleton />;
+  } else if (activeSlug === "evidence") {
+    mainContent = (
+      <EvidencePage
+        caseId={activeCaseId}
+        sources={sources}
+        events={events}
+        onUploadFile={handleUploadFile}
+        onLoadDemo={handleLoadDemoInCase}
+        loadingDemo={loadingDemo}
+      />
+    );
+  } else if (activeSlug === "fix-times") {
+    mainContent = (
+      <FixTimesPage
+        caseId={activeCaseId}
+        sources={sources}
+        events={events}
+        displayTz={displayTz}
+        onApplyOffset={handleApplyOffset}
+        onSuggestOffset={handleSuggestOffset}
+        onResolveDate={handleResolveDate}
+        suggestions={suggestions}
+        busySourceId={busySourceId}
+      />
+    );
+  } else if (activeSlug === "timeline") {
+    mainContent = (
+      <TimelinePage
+        key={`tl-${activeCaseId}`}
+        caseId={activeCaseId}
         sources={sources}
         entities={entities}
-        filters={filters}
-        onFiltersChange={setFilters}
+        events={events}
+        anomalies={anomalies}
         displayTz={displayTz}
-        onDisplayTzChange={setDisplayTz}
-        onLoadDemo={handleLoadDemo}
-        onOpenUpload={() => setUploadOpen(true)}
-        onReset={handleReset}
-        onExport={handleExport}
-        loading={loading}
-        stats={stats}
+        savedFilters={savedFilters}
+        onSaveFilters={handleSaveFilters}
       />
+    );
+  } else if (activeSlug === "connections") {
+    mainContent = (
+      <ConnectionsPage
+        key={`cb-${activeCaseId}`}
+        caseId={activeCaseId}
+        events={events}
+        anomalies={anomalies}
+        graph={graph}
+        displayTz={displayTz}
+      />
+    );
+  } else if (activeSlug === "red-flags") {
+    mainContent = (
+      <RedFlagsPage
+        caseId={activeCaseId}
+        anomalies={anomalies}
+        events={events}
+        displayTz={displayTz}
+      />
+    );
+  } else if (activeSlug === "report") {
+    mainContent = (
+      <ReportPage
+        caseId={activeCaseId}
+        caseName={activeCase?.name || "Case"}
+        sources={sources}
+        events={events}
+        anomalies={anomalies}
+        displayTz={displayTz}
+        onReportExported={handleReportExported}
+      />
+    );
+  } else {
+    mainContent = (
+      <CaseSummaryPage
+        caseId={activeCaseId}
+        sources={sources}
+        events={events}
+        anomalies={anomalies}
+        displayTz={displayTz}
+        onLoadDemo={handleLoadDemoInCase}
+        onUploadFile={handleUploadFile}
+        loadingDemo={loadingDemo}
+      />
+    );
+  }
 
-      {/* Main Split View: Left Timeline | Right Crime-Board */}
-      <main className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-12 border-b border-noir-700">
-        <section className="lg:col-span-6 h-full min-h-[260px] border-b lg:border-b-0 lg:border-r border-noir-700 overflow-hidden">
-          <TimelinePanel
-            events={events}
-            sources={sources}
-            selectedEventId={selectedEventId}
-            highlightedEventIds={highlightedEventIds}
-            onSelectEvent={(id) => handleSelectEvent(id, false)}
+  return (
+    <>
+      <Layout
+        activeCase={activeCase}
+        activeSlug={activeSlug}
+        onOpenDrawer={() => setDrawerOpen(true)}
+        onRenameActiveCase={(name) => activeCaseId && handleRenameCase(activeCaseId, name)}
+        savedIndicator={savedIndicator}
+        error={error}
+        onDismissError={() => setError("")}
+        notice={notice}
+        undoToast={undoToast}
+        onUndoDelete={handleUndoDelete}
+        sidebar={
+          <CaseSidebar
+            cases={cases}
+            activeCaseId={activeCaseId}
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+            drawerOpen={drawerOpen}
+            onCloseDrawer={() => setDrawerOpen(false)}
             displayTz={displayTz}
-            focusRequest={focusRequest}
-            anomalies={anomalies}
+            onDisplayTzChange={handleDisplayTzChange}
+            onSelectCase={handleSelectCase}
+            onOpenNewCase={() => setNewCaseOpen(true)}
+            onRenameCase={handleRenameCase}
+            onDuplicateCase={handleDuplicateCase}
+            onRequestDeleteCase={(c) => setDeleteTarget(c)}
+            onOpenHelp={() => setHelpOpen(true)}
+            searchInputRef={searchInputRef}
           />
-        </section>
+        }
+      >
+        {mainContent}
+      </Layout>
 
-        <section className="lg:col-span-6 h-full min-h-[260px] overflow-hidden">
-          <CrimeBoard
-            events={events}
-            anomalies={anomalies}
-            graph={graph}
-            selectedEventId={selectedEventId}
-            onSelectEvent={(id) => handleSelectEvent(id, true)}
-            displayTz={displayTz}
-          />
-        </section>
-      </main>
+      <NewCaseDialog
+        open={newCaseOpen}
+        onClose={() => setNewCaseOpen(false)}
+        onCreate={handleCreateCase}
+      />
+      <DeleteCaseDialog
+        targetCase={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDeleteCase}
+      />
+      <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
+    </>
+  );
+}
 
-      {/* Bottom Dock: Event Detail | Clock Skew | Anomalies */}
-      <section className="flex h-[250px] shrink-0 flex-col bg-noir-900">
-        <div className="flex items-center gap-1 border-b border-noir-700 bg-noir-850 px-3 pt-1 shrink-0">
-          <button
-            onClick={() => setBottomTab("detail")}
-            className={`inline-flex items-center gap-1.5 rounded-t border-b-2 px-3 py-1.5 text-xs font-semibold transition ${
-              bottomTab === "detail"
-                ? "border-sky-400 bg-noir-900 text-sky-300"
-                : "border-transparent text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <FileSearch className="h-3.5 w-3.5" />
-            Event Detail &amp; Provenance
-            {selectedEventId && <span className="font-mono text-[10px] text-slate-500">#{selectedEventId}</span>}
-          </button>
-
-          <button
-            onClick={() => setBottomTab("skew")}
-            className={`inline-flex items-center gap-1.5 rounded-t border-b-2 px-3 py-1.5 text-xs font-semibold transition ${
-              bottomTab === "skew"
-                ? "border-amber-400 bg-noir-900 text-amber-300"
-                : "border-transparent text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <Clock className="h-3.5 w-3.5" />
-            Clock Skew Correction
-            {sources.some((s) => Number(s.clock_offset_seconds) !== 0) && (
-              <span className="rounded bg-amber-500/20 px-1 py-0.5 font-mono text-[9px] text-amber-300">ACTIVE</span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setBottomTab("anomalies")}
-            className={`inline-flex items-center gap-1.5 rounded-t border-b-2 px-3 py-1.5 text-xs font-semibold transition ${
-              bottomTab === "anomalies"
-                ? "border-red-400 bg-noir-900 text-red-300"
-                : "border-transparent text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <AlertTriangle className="h-3.5 w-3.5" />
-            Anomalies
-            <span
-              className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                anomalies.length > 0 ? "bg-red-500/25 text-red-300" : "bg-noir-700 text-slate-400"
-              }`}
-            >
-              {anomalies.length}
-            </span>
-          </button>
-
-          {/* Compact persistent side hint for quick access to anomalies */}
-          <div className="ml-auto hidden sm:flex items-center gap-2 pb-1 text-[10px] font-mono text-slate-500">
-            <span>Display TZ: <strong className="text-slate-300">{displayTz}</strong></span>
-          </div>
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-hidden">
-          {bottomTab === "detail" && (
-            <DetailDrawer
-              event={selectedDetail}
-              loading={detailLoading}
-              displayTz={displayTz}
-              onClose={() => {
-                setSelectedEventId(null);
-                setSelectedDetail(null);
-                setHighlightedEventIds([]);
-              }}
-              onJumpToEvent={(id) => handleSelectEvent(id, true)}
-            />
-          )}
-
-          {bottomTab === "skew" && (
-            <div className="grid h-full grid-cols-1 lg:grid-cols-12">
-              <div className="lg:col-span-8 h-full overflow-hidden border-r border-noir-700">
-                <ClockSkewPanel
-                  sources={sources}
-                  onApplyOffset={handleApplyOffset}
-                  onSuggestOffset={handleSuggestOffset}
-                  suggestions={suggestions}
-                  busySourceId={busySourceId}
-                />
-              </div>
-              <div className="hidden lg:flex lg:col-span-4 h-full flex-col overflow-hidden">
-                <div className="border-b border-noir-700 bg-noir-850 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-red-300">
-                  Live Anomalies ({anomalies.length})
-                </div>
-                <div className="flex-1 min-h-0">
-                  <AnomaliesPanel
-                    anomalies={anomalies}
-                    displayTz={displayTz}
-                    onJumpToAnomaly={handleJumpToAnomaly}
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {bottomTab === "anomalies" && (
-            <AnomaliesPanel
-              anomalies={anomalies}
-              displayTz={displayTz}
-              onJumpToAnomaly={handleJumpToAnomaly}
-            />
-          )}
-        </div>
-      </section>
-
-      <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} onUpload={handleUpload} />
-
-      {/* Toast Notification */}
-      {toast && (
-        <div
-          className={`fixed bottom-4 right-4 z-50 rounded-md border px-3.5 py-2 text-xs font-medium shadow-2xl transition ${
-            toast.tone === "success"
-              ? "border-emerald-500/50 bg-emerald-950/95 text-emerald-200"
-              : toast.tone === "error"
-              ? "border-red-500/50 bg-red-950/95 text-red-200"
-              : "border-sky-500/50 bg-noir-850/95 text-sky-200"
-          }`}
-        >
-          {toast.message}
-        </div>
-      )}
-    </div>
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AppShell />
+    </BrowserRouter>
   );
 }

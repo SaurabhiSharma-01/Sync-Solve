@@ -1,10 +1,9 @@
-"""FastAPI backend for Sync&Solve."""
+"""FastAPI backend for Sync&Solve with multi-case management."""
 
 from __future__ import annotations
 
 import json
 from collections import defaultdict
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -16,14 +15,21 @@ from pydantic import BaseModel
 from correlator import detect_anomalies, is_continuous_source, rebuild_links, suggest_offset_for_source
 from db import (
     apply_offset_to_iso,
+    create_case,
+    duplicate_case,
     fetch_existing_context_dates,
+    get_case_row,
     get_conn,
     get_or_create_entity,
     get_or_create_source,
     init_db,
+    now_utc_iso,
+    purge_expired_deleted_cases,
     recompute_source_adjusted_timestamps,
-    reset_db,
+    reset_case_data,
+    serialize_case,
     serialize_event_row,
+    sync_case_status,
 )
 from extractor import extract_entities
 from normalizer import extract_context_dates, normalize
@@ -41,13 +47,12 @@ DEMO_SOURCES = [
     {"filename": "phone_records.json", "name": "phone_records", "type": "phone", "default_tz": "Asia/Kolkata"},
 ]
 
-# Global configurable correlation window (updated via /correlate or /sources/{id}/offset)
 CORRELATION_CONFIG = {"window_minutes": 5.0}
 
 app = FastAPI(
     title="Sync&Solve API",
-    version="1.0.0",
-    description="Sync the clocks. Solve the case. Converts mixed logs to one clock, scores certainty, aligns device clocks, and connects evidence.",
+    version="2.0.0",
+    description="Sync the clocks. Solve the case. Multi-case forensic timeline workspace.",
 )
 
 app.add_middleware(
@@ -57,6 +62,19 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class CreateCasePayload(BaseModel):
+    name: str = "Untitled case"
+    display_tz: str = "Asia/Kolkata"
+
+
+class UpdateCasePayload(BaseModel):
+    name: Optional[str] = None
+    last_page: Optional[str] = None
+    display_tz: Optional[str] = None
+    filters: Optional[dict[str, Any]] = None
+    touch_opened: Optional[bool] = False
 
 
 class OffsetPayload(BaseModel):
@@ -78,7 +96,33 @@ def on_startup() -> None:
     init_db()
 
 
+def _require_case(conn, case_id: int):
+    purge_expired_deleted_cases(conn)
+    row = get_case_row(conn, case_id)
+    if not row:
+        raise HTTPException(status_code=404, detail=f"Case {case_id} not found.")
+    return row
+
+
+def _fetch_entity_map(conn, case_id: int) -> dict[int, list[dict[str, str]]]:
+    rows = conn.execute(
+        """
+        SELECT ee.event_id, en.type, en.value
+        FROM event_entities ee
+        JOIN entities en ON en.id = ee.entity_id
+        WHERE ee.case_id = ?
+        ORDER BY en.type, en.value
+        """,
+        (case_id,),
+    ).fetchall()
+    ent_map: dict[int, list[dict[str, str]]] = defaultdict(list)
+    for r in rows:
+        ent_map[int(r["event_id"])].append({"type": r["type"], "value": r["value"]})
+    return ent_map
+
+
 def _ingest_records(
+    case_id: int,
     filename: str,
     content: bytes,
     source_name: str,
@@ -91,7 +135,6 @@ def _ingest_records(
     elif ext in (".json", ".jsonl", ".ndjson"):
         records = parse_json_bytes(content, source_type=source_type)
     else:
-        # Attempt JSON first, then CSV
         stripped = content.lstrip()
         if stripped.startswith((b"[", b"{")):
             records = parse_json_bytes(content, source_type=source_type)
@@ -102,12 +145,12 @@ def _ingest_records(
         raise HTTPException(status_code=400, detail=f"No valid records found in {filename}.")
 
     with get_conn() as conn:
-        source = get_or_create_source(conn, source_name, source_type, default_tz)
+        _require_case(conn, case_id)
+        source = get_or_create_source(conn, case_id, source_name, source_type, default_tz)
         src_id = int(source["id"])
         offset_sec = float(source["clock_offset_seconds"])
 
-        # Two-pass context collection: combine existing DB high-confidence dates + this batch
-        db_dates, db_ref_year = fetch_existing_context_dates(conn)
+        db_dates, db_ref_year = fetch_existing_context_dates(conn, case_id)
         raw_timestamps = [r["raw_timestamp"] for r in records]
         batch_dates, batch_ref_year = extract_context_dates(raw_timestamps, source_default_tz=default_tz)
         combined_dates = db_dates + batch_dates
@@ -132,12 +175,13 @@ def _ingest_records(
             cur = conn.execute(
                 """
                 INSERT INTO events (
-                    source_id, source_file, source_row, raw_timestamp,
+                    case_id, source_id, source_file, source_row, raw_timestamp,
                     ts_utc_original, ts_utc_adjusted, confidence, flag,
                     interpretation, alternatives_json, description, raw_record_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    case_id,
                     src_id,
                     filename,
                     int(rec["source_row"]),
@@ -161,14 +205,14 @@ def _ingest_records(
                 raw_record=rec["raw_record"],
             )
             for etype, eval_ in entities:
-                ent_id = get_or_create_entity(conn, etype, eval_)
+                ent_id = get_or_create_entity(conn, case_id, etype, eval_)
                 conn.execute(
-                    "INSERT OR IGNORE INTO event_entities (event_id, entity_id) VALUES (?, ?)",
-                    (ev_id, ent_id),
+                    "INSERT OR IGNORE INTO event_entities (case_id, event_id, entity_id) VALUES (?, ?, ?)",
+                    (case_id, ev_id, ent_id),
                 )
 
-        # Back-fill syslog events from earlier uploads if this batch introduced a reference year
-        link_count = rebuild_links(conn, window_minutes=CORRELATION_CONFIG["window_minutes"])
+        link_count = rebuild_links(conn, case_id=case_id, window_minutes=CORRELATION_CONFIG["window_minutes"])
+        new_status = sync_case_status(conn, case_id)
 
     return {
         "source": source,
@@ -176,33 +220,20 @@ def _ingest_records(
         "ingested_count": len(inserted_ids),
         "flagged_count": flagged_count,
         "link_count": link_count,
+        "status": new_status,
     }
 
 
-def _fetch_entity_map(conn) -> dict[int, list[dict[str, str]]]:
-    rows = conn.execute(
-        """
-        SELECT ee.event_id, en.type, en.value
-        FROM event_entities ee
-        JOIN entities en ON en.id = ee.entity_id
-        ORDER BY en.type, en.value
-        """
-    ).fetchall()
-    ent_map: dict[int, list[dict[str, str]]] = defaultdict(list)
-    for r in rows:
-        ent_map[int(r["event_id"])].append({"type": r["type"], "value": r["value"]})
-    return ent_map
-
-
 def _query_events(
+    case_id: int,
     source: Optional[str] = None,
     entity: Optional[str] = None,
     ts_from: Optional[str] = None,
     ts_to: Optional[str] = None,
     min_confidence: Optional[float] = None,
 ) -> list[dict[str, Any]]:
-    clauses: list[str] = []
-    params: list[Any] = []
+    clauses: list[str] = ["e.case_id = ?"]
+    params: list[Any] = [case_id]
 
     if source and source.strip():
         if source.strip().isdigit():
@@ -232,7 +263,10 @@ def _query_events(
                 """EXISTS (
                     SELECT 1 FROM event_entities ee2
                     JOIN entities en2 ON en2.id = ee2.entity_id
-                    WHERE ee2.event_id = e.id AND LOWER(en2.type) = LOWER(?) AND LOWER(en2.value) LIKE LOWER(?)
+                    WHERE ee2.case_id = e.case_id
+                      AND ee2.event_id = e.id
+                      AND LOWER(en2.type) = LOWER(?)
+                      AND LOWER(en2.value) LIKE LOWER(?)
                 )"""
             )
             params.extend([e_type.strip(), f"%{e_val.strip()}%"])
@@ -241,12 +275,14 @@ def _query_events(
                 """EXISTS (
                     SELECT 1 FROM event_entities ee2
                     JOIN entities en2 ON en2.id = ee2.entity_id
-                    WHERE ee2.event_id = e.id AND LOWER(en2.value) LIKE LOWER(?)
+                    WHERE ee2.case_id = e.case_id
+                      AND ee2.event_id = e.id
+                      AND LOWER(en2.value) LIKE LOWER(?)
                 )"""
             )
             params.append(f"%{ent_filter}%")
 
-    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    where_sql = f"WHERE {' AND '.join(clauses)}"
     sql = f"""
         SELECT e.*, s.name AS source_name, s.type AS source_type,
                s.default_tz AS source_default_tz, s.clock_offset_seconds
@@ -257,18 +293,137 @@ def _query_events(
     """
 
     with get_conn() as conn:
+        _require_case(conn, case_id)
         rows = conn.execute(sql, params).fetchall()
-        ent_map = _fetch_entity_map(conn)
+        ent_map = _fetch_entity_map(conn, case_id)
         return [serialize_event_row(r, ent_map.get(int(r["id"]), [])) for r in rows]
 
+
+def _serialize_case_with_counts(conn, case_id: int) -> dict[str, Any]:
+    row = get_case_row(conn, case_id)
+    if not row:
+        raise HTTPException(status_code=404, detail=f"Case {case_id} not found.")
+    ev_count = int(conn.execute("SELECT COUNT(*) FROM events WHERE case_id = ?", (case_id,)).fetchone()[0])
+    src_count = int(conn.execute("SELECT COUNT(*) FROM sources WHERE case_id = ?", (case_id,)).fetchone()[0])
+    return serialize_case(row, event_count=ev_count, source_count=src_count)
+
+
+# ---------------------------------------------------------------------------
+# Health & Case Management Endpoints
+# ---------------------------------------------------------------------------
 
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/upload")
+@app.get("/cases")
+def list_cases() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        purge_expired_deleted_cases(conn)
+        rows = conn.execute(
+            """
+            SELECT c.*,
+                   (SELECT COUNT(*) FROM events e WHERE e.case_id = c.id) AS event_count,
+                   (SELECT COUNT(*) FROM sources s WHERE s.case_id = c.id) AS source_count
+            FROM cases c
+            WHERE c.deleted_at IS NULL
+            ORDER BY c.last_opened_at DESC, c.id DESC
+            """
+        ).fetchall()
+        return [
+            serialize_case(r, event_count=r["event_count"], source_count=r["source_count"])
+            for r in rows
+        ]
+
+
+@app.post("/cases")
+def api_create_case(payload: CreateCasePayload) -> dict[str, Any]:
+    with get_conn() as conn:
+        purge_expired_deleted_cases(conn)
+        return create_case(conn, name=payload.name, display_tz=payload.display_tz)
+
+
+@app.get("/cases/{case_id}")
+def api_get_case(case_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        _require_case(conn, case_id)
+        conn.execute("UPDATE cases SET last_opened_at = ? WHERE id = ?", (now_utc_iso(), case_id))
+        return _serialize_case_with_counts(conn, case_id)
+
+
+@app.patch("/cases/{case_id}")
+def api_update_case(case_id: int, payload: UpdateCasePayload) -> dict[str, Any]:
+    with get_conn() as conn:
+        _require_case(conn, case_id)
+        updates = []
+        params: list[Any] = []
+        if payload.name is not None:
+            clean = payload.name.strip()
+            if clean:
+                updates.append("name = ?")
+                params.append(clean)
+        if payload.last_page is not None:
+            allowed_pages = {"summary", "evidence", "fix-times", "timeline", "connections", "red-flags", "report"}
+            if payload.last_page in allowed_pages:
+                updates.append("last_page = ?")
+                params.append(payload.last_page)
+        if payload.display_tz is not None and payload.display_tz.strip():
+            updates.append("display_tz = ?")
+            params.append(payload.display_tz.strip())
+        if payload.filters is not None:
+            updates.append("filters_json = ?")
+            params.append(json.dumps(payload.filters))
+        if payload.touch_opened:
+            updates.append("last_opened_at = ?")
+            params.append(now_utc_iso())
+
+        if updates:
+            params.append(case_id)
+            conn.execute(f"UPDATE cases SET {', '.join(updates)} WHERE id = ?", params)
+
+        return _serialize_case_with_counts(conn, case_id)
+
+
+@app.post("/cases/{case_id}/duplicate")
+def api_duplicate_case(case_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        purge_expired_deleted_cases(conn)
+        dup = duplicate_case(conn, case_id)
+        if not dup:
+            raise HTTPException(status_code=404, detail=f"Case {case_id} not found.")
+        return dup
+
+
+@app.delete("/cases/{case_id}")
+def api_soft_delete_case(case_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        purge_expired_deleted_cases(conn)
+        row = get_case_row(conn, case_id)
+        if not row:
+            raise HTTPException(status_code=404, detail=f"Case {case_id} not found.")
+        ts = now_utc_iso()
+        conn.execute("UPDATE cases SET deleted_at = ? WHERE id = ?", (ts, case_id))
+    return {"status": "deleted", "case_id": case_id, "deleted_at": ts, "undo_seconds": 10}
+
+
+@app.post("/cases/{case_id}/restore")
+def api_restore_case(case_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        row = get_case_row(conn, case_id, include_deleted=True)
+        if not row:
+            raise HTTPException(status_code=404, detail="This case has already been permanently removed.")
+        conn.execute("UPDATE cases SET deleted_at = NULL, last_opened_at = ? WHERE id = ?", (now_utc_iso(), case_id))
+        return _serialize_case_with_counts(conn, case_id)
+
+
+# ---------------------------------------------------------------------------
+# Case-Scoped Forensic Endpoints (/cases/{case_id}/...)
+# ---------------------------------------------------------------------------
+
+@app.post("/cases/{case_id}/upload")
 async def upload_log(
+    case_id: int,
     file: UploadFile = File(...),
     source_type: str = Form("generic"),
     default_timezone: str = Form("UTC"),
@@ -277,24 +432,26 @@ async def upload_log(
     content = await file.read()
     filename = file.filename or "uploaded_log"
     derived_name = (source_name or Path(filename).stem).strip() or "uploaded_source"
-    return _ingest_records(filename, content, derived_name, source_type.strip(), default_timezone.strip())
+    return _ingest_records(case_id, filename, content, derived_name, source_type.strip(), default_timezone.strip())
 
 
-@app.post("/demo/load")
-def load_demo_data() -> dict[str, Any]:
-    """Reset the database and load all 5 fictional incident log files."""
+@app.post("/cases/{case_id}/demo/load")
+def load_demo_data_for_case(case_id: int) -> dict[str, Any]:
+    """Reset this case's data and load all 5 fictional incident log files into it."""
     if not SAMPLE_DATA_DIR.exists():
         raise HTTPException(status_code=500, detail="sample_data directory not found.")
 
-    reset_db()
-    CORRELATION_CONFIG["window_minutes"] = 5.0
+    with get_conn() as conn:
+        _require_case(conn, case_id)
+        reset_case_data(conn, case_id)
+
     results = []
-    # Load high-confidence explicit-date sources first so syslog infers year=2026 deterministically
     for item in DEMO_SOURCES:
         fpath = SAMPLE_DATA_DIR / item["filename"]
         if not fpath.exists():
             continue
         res = _ingest_records(
+            case_id=case_id,
             filename=item["filename"],
             content=fpath.read_bytes(),
             source_name=item["name"],
@@ -304,37 +461,44 @@ def load_demo_data() -> dict[str, Any]:
         results.append(res)
 
     with get_conn() as conn:
-        total_events = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-        total_links = conn.execute("SELECT COUNT(*) FROM links").fetchone()[0]
-        anomalies = detect_anomalies(conn)
+        total_events = int(conn.execute("SELECT COUNT(*) FROM events WHERE case_id = ?", (case_id,)).fetchone()[0])
+        total_links = int(conn.execute("SELECT COUNT(*) FROM links WHERE case_id = ?", (case_id,)).fetchone()[0])
+        anomalies = detect_anomalies(conn, case_id=case_id)
+        sync_case_status(conn, case_id)
 
     return {
         "status": "loaded",
+        "case_id": case_id,
         "sources_loaded": len(results),
-        "total_events": int(total_events),
-        "total_links": int(total_links),
+        "total_events": total_events,
+        "total_links": total_links,
         "anomaly_count": len(anomalies),
         "details": results,
     }
 
 
-@app.delete("/reset")
-def reset_all() -> dict[str, str]:
-    reset_db()
+@app.delete("/cases/{case_id}/reset")
+def reset_single_case(case_id: int) -> dict[str, str]:
+    with get_conn() as conn:
+        _require_case(conn, case_id)
+        reset_case_data(conn, case_id)
     return {"status": "cleared"}
 
 
-@app.get("/sources")
-def list_sources() -> list[dict[str, Any]]:
+@app.get("/cases/{case_id}/sources")
+def list_sources(case_id: int) -> list[dict[str, Any]]:
     with get_conn() as conn:
+        _require_case(conn, case_id)
         rows = conn.execute(
             """
             SELECT s.*, COUNT(e.id) AS event_count
             FROM sources s
-            LEFT JOIN events e ON e.source_id = s.id
+            LEFT JOIN events e ON e.source_id = s.id AND e.case_id = s.case_id
+            WHERE s.case_id = ?
             GROUP BY s.id
             ORDER BY s.id ASC
-            """
+            """,
+            (case_id,),
         ).fetchall()
         result = []
         for r in rows:
@@ -344,19 +508,19 @@ def list_sources() -> list[dict[str, Any]]:
         return result
 
 
-@app.post("/sources/{source_id}/offset")
-def set_source_offset(source_id: int, payload: OffsetPayload) -> dict[str, Any]:
+@app.post("/cases/{case_id}/sources/{source_id}/offset")
+def set_source_offset(case_id: int, source_id: int, payload: OffsetPayload) -> dict[str, Any]:
     with get_conn() as conn:
-        src = conn.execute("SELECT * FROM sources WHERE id = ?", (source_id,)).fetchone()
+        _require_case(conn, case_id)
+        src = conn.execute("SELECT * FROM sources WHERE id = ? AND case_id = ?", (source_id, case_id)).fetchone()
         if not src:
-            raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
+            raise HTTPException(status_code=404, detail=f"Source {source_id} not found in case {case_id}.")
 
-        updated_events = recompute_source_adjusted_timestamps(conn, source_id, payload.clock_offset_seconds)
+        updated_events = recompute_source_adjusted_timestamps(conn, case_id, source_id, payload.clock_offset_seconds)
         window = payload.window_minutes if payload.window_minutes is not None else CORRELATION_CONFIG["window_minutes"]
-        CORRELATION_CONFIG["window_minutes"] = float(window)
-        link_count = rebuild_links(conn, window_minutes=CORRELATION_CONFIG["window_minutes"])
-        anomalies = detect_anomalies(conn)
-        updated_src = dict(conn.execute("SELECT * FROM sources WHERE id = ?", (source_id,)).fetchone())
+        link_count = rebuild_links(conn, case_id=case_id, window_minutes=float(window))
+        anomalies = detect_anomalies(conn, case_id=case_id)
+        updated_src = dict(conn.execute("SELECT * FROM sources WHERE id = ? AND case_id = ?", (source_id, case_id)).fetchone())
 
     return {
         "source": updated_src,
@@ -366,75 +530,86 @@ def set_source_offset(source_id: int, payload: OffsetPayload) -> dict[str, Any]:
     }
 
 
-@app.get("/sources/{source_id}/suggest-offset")
-def get_suggested_offset(source_id: int) -> dict[str, Any]:
+@app.get("/cases/{case_id}/sources/{source_id}/suggest-offset")
+def get_suggested_offset(case_id: int, source_id: int) -> dict[str, Any]:
     with get_conn() as conn:
+        _require_case(conn, case_id)
         try:
-            return suggest_offset_for_source(conn, source_id)
+            return suggest_offset_for_source(conn, case_id=case_id, source_id=source_id)
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
 
 
-@app.post("/correlate")
-def trigger_recorrelate(payload: CorrelatePayload) -> dict[str, Any]:
-    CORRELATION_CONFIG["window_minutes"] = max(1.0, float(payload.window_minutes))
+@app.post("/cases/{case_id}/correlate")
+def trigger_recorrelate(case_id: int, payload: CorrelatePayload) -> dict[str, Any]:
+    window = max(1.0, float(payload.window_minutes))
     with get_conn() as conn:
-        link_count = rebuild_links(conn, window_minutes=CORRELATION_CONFIG["window_minutes"])
-    return {
-        "window_minutes": CORRELATION_CONFIG["window_minutes"],
-        "link_count": link_count,
-    }
+        _require_case(conn, case_id)
+        link_count = rebuild_links(conn, case_id=case_id, window_minutes=window)
+    return {"window_minutes": window, "link_count": link_count}
 
 
-@app.get("/entities")
-def list_entities() -> list[dict[str, Any]]:
+@app.get("/cases/{case_id}/entities")
+def list_entities(case_id: int) -> list[dict[str, Any]]:
     with get_conn() as conn:
+        _require_case(conn, case_id)
         rows = conn.execute(
             """
             SELECT en.id, en.type, en.value, COUNT(ee.event_id) AS event_count
             FROM entities en
-            LEFT JOIN event_entities ee ON ee.entity_id = en.id
+            LEFT JOIN event_entities ee ON ee.entity_id = en.id AND ee.case_id = en.case_id
+            WHERE en.case_id = ?
             GROUP BY en.id
             ORDER BY event_count DESC, en.type ASC, en.value ASC
-            """
+            """,
+            (case_id,),
         ).fetchall()
         return [dict(r) for r in rows]
 
 
-@app.get("/events")
+@app.get("/cases/{case_id}/events")
 def get_events(
+    case_id: int,
     source: Optional[str] = Query(None),
     entity: Optional[str] = Query(None),
     from_ts: Optional[str] = Query(None, alias="from"),
     to_ts: Optional[str] = Query(None, alias="to"),
     min_confidence: Optional[float] = Query(None, ge=0.0, le=1.0),
 ) -> list[dict[str, Any]]:
-    return _query_events(source=source, entity=entity, ts_from=from_ts, ts_to=to_ts, min_confidence=min_confidence)
+    return _query_events(
+        case_id=case_id,
+        source=source,
+        entity=entity,
+        ts_from=from_ts,
+        ts_to=to_ts,
+        min_confidence=min_confidence,
+    )
 
 
-@app.get("/events/{event_id}")
-def get_event_detail(event_id: int) -> dict[str, Any]:
+@app.get("/cases/{case_id}/events/{event_id}")
+def get_event_detail(case_id: int, event_id: int) -> dict[str, Any]:
     with get_conn() as conn:
+        _require_case(conn, case_id)
         row = conn.execute(
             """
             SELECT e.*, s.name AS source_name, s.type AS source_type,
                    s.default_tz AS source_default_tz, s.clock_offset_seconds
             FROM events e
             JOIN sources s ON s.id = e.source_id
-            WHERE e.id = ?
+            WHERE e.id = ? AND e.case_id = ?
             """,
-            (event_id,),
+            (event_id, case_id),
         ).fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail=f"Event {event_id} not found.")
+            raise HTTPException(status_code=404, detail=f"Event {event_id} not found in case {case_id}.")
         ent_rows = conn.execute(
             """
             SELECT en.type, en.value FROM event_entities ee
             JOIN entities en ON en.id = ee.entity_id
-            WHERE ee.event_id = ?
+            WHERE ee.event_id = ? AND ee.case_id = ?
             ORDER BY en.type, en.value
             """,
-            (event_id,),
+            (event_id, case_id),
         ).fetchall()
         entities = [{"type": r["type"], "value": r["value"]} for r in ent_rows]
         event_obj = serialize_event_row(row, entities)
@@ -448,10 +623,10 @@ def get_event_detail(event_id: int) -> dict[str, Any]:
             JOIN events eb ON eb.id = l.event_b
             JOIN sources sa ON sa.id = ea.source_id
             JOIN sources sb ON sb.id = eb.source_id
-            WHERE l.event_a = ? OR l.event_b = ?
+            WHERE l.case_id = ? AND (l.event_a = ? OR l.event_b = ?)
             ORDER BY l.strength DESC
             """,
-            (event_id, event_id),
+            (case_id, event_id, event_id),
         ).fetchall()
         related_links = []
         for lr in link_rows:
@@ -472,89 +647,28 @@ def get_event_detail(event_id: int) -> dict[str, Any]:
         return event_obj
 
 
-@app.get("/graph")
-def get_graph(
-    source: Optional[str] = Query(None),
-    entity: Optional[str] = Query(None),
-    from_ts: Optional[str] = Query(None, alias="from"),
-    to_ts: Optional[str] = Query(None, alias="to"),
-    min_confidence: Optional[float] = Query(None, ge=0.0, le=1.0),
-) -> dict[str, Any]:
-    events = _query_events(source=source, entity=entity, ts_from=from_ts, ts_to=to_ts, min_confidence=min_confidence)
-    visible_ids = {int(ev["id"]) for ev in events}
-
+@app.post("/cases/{case_id}/events/{event_id}/resolve-date")
+def resolve_ambiguous_date(case_id: int, event_id: int, payload: ResolveDatePayload) -> dict[str, Any]:
+    """Save the reviewer's chosen candidate UTC date for an ambiguous event inside a case."""
     with get_conn() as conn:
-        link_rows = conn.execute("SELECT * FROM links ORDER BY strength DESC, id ASC").fetchall()
-
-    nodes = []
-    for ev in events:
-        nodes.append(
-            {
-                "id": str(ev["id"]),
-                "event_id": ev["id"],
-                "source_id": ev["source_id"],
-                "source_name": ev["source_name"],
-                "source_type": ev["source_type"],
-                "label": (ev["description"][:42] + "…") if len(ev["description"]) > 43 else ev["description"],
-                "description": ev["description"],
-                "ts_utc_adjusted": ev["ts_utc_adjusted"],
-                "raw_timestamp": ev["raw_timestamp"],
-                "confidence": ev["confidence"],
-                "flag": ev["flag"],
-                "entities": ev["entities"],
-            }
-        )
-
-    edges = []
-    for lr in link_rows:
-        if int(lr["event_a"]) in visible_ids and int(lr["event_b"]) in visible_ids:
-            edges.append(
-                {
-                    "id": f"link-{lr['id']}",
-                    "source": str(lr["event_a"]),
-                    "target": str(lr["event_b"]),
-                    "reason": lr["reason"],
-                    "strength": float(lr["strength"]),
-                }
-            )
-
-    return {
-        "nodes": nodes,
-        "edges": edges,
-        "window_minutes": CORRELATION_CONFIG["window_minutes"],
-    }
-
-
-@app.get("/anomalies")
-def get_anomalies(
-    gap_minutes: float = Query(10.0, ge=1.0, le=120.0),
-    conflict_minutes: float = Query(3.0, ge=0.5, le=60.0),
-) -> list[dict[str, Any]]:
-    with get_conn() as conn:
-        return detect_anomalies(conn, gap_threshold_minutes=gap_minutes, conflict_window_minutes=conflict_minutes)
-
-
-@app.post("/events/{event_id}/resolve-date")
-def resolve_ambiguous_date(event_id: int, payload: ResolveDatePayload) -> dict[str, Any]:
-    """Save the investigator's chosen candidate UTC date for an ambiguous event."""
-    with get_conn() as conn:
+        _require_case(conn, case_id)
         row = conn.execute(
             """
             SELECT e.*, s.name AS source_name, s.type AS source_type,
                    s.default_tz AS source_default_tz, s.clock_offset_seconds
             FROM events e
             JOIN sources s ON s.id = e.source_id
-            WHERE e.id = ?
+            WHERE e.id = ? AND e.case_id = ?
             """,
-            (event_id,),
+            (event_id, case_id),
         ).fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail=f"Event {event_id} not found.")
+            raise HTTPException(status_code=404, detail=f"Event {event_id} not found in case {case_id}.")
 
         chosen_label = (payload.label or payload.ts_utc).strip()
         ts_orig = payload.ts_utc.strip()
         ts_adj = apply_offset_to_iso(ts_orig, float(row["clock_offset_seconds"]))
-        note = f"Chosen by reviewer as {chosen_label} (previously ambiguous date)."
+        note = f"Chosen by reviewer as {chosen_label} (previously could mean two dates)."
 
         conn.execute(
             """
@@ -564,29 +678,29 @@ def resolve_ambiguous_date(event_id: int, payload: ResolveDatePayload) -> dict[s
                 confidence = 0.85,
                 flag = 'RESOLVED_BY_USER',
                 interpretation = ?
-            WHERE id = ?
+            WHERE id = ? AND case_id = ?
             """,
-            (ts_orig, ts_adj, note, event_id),
+            (ts_orig, ts_adj, note, event_id, case_id),
         )
-        link_count = rebuild_links(conn, window_minutes=CORRELATION_CONFIG["window_minutes"])
+        link_count = rebuild_links(conn, case_id=case_id, window_minutes=CORRELATION_CONFIG["window_minutes"])
         updated = conn.execute(
             """
             SELECT e.*, s.name AS source_name, s.type AS source_type,
                    s.default_tz AS source_default_tz, s.clock_offset_seconds
             FROM events e
             JOIN sources s ON s.id = e.source_id
-            WHERE e.id = ?
+            WHERE e.id = ? AND e.case_id = ?
             """,
-            (event_id,),
+            (event_id, case_id),
         ).fetchone()
         ent_rows = conn.execute(
             """
             SELECT en.type, en.value FROM event_entities ee
             JOIN entities en ON en.id = ee.entity_id
-            WHERE ee.event_id = ?
+            WHERE ee.event_id = ? AND ee.case_id = ?
             ORDER BY en.type, en.value
             """,
-            (event_id,),
+            (event_id, case_id),
         ).fetchall()
         entities = [{"type": r["type"], "value": r["value"]} for r in ent_rows]
         event_obj = serialize_event_row(updated, entities)
@@ -594,26 +708,114 @@ def resolve_ambiguous_date(event_id: int, payload: ResolveDatePayload) -> dict[s
     return {"event": event_obj, "link_count": link_count}
 
 
-@app.get("/report")
+@app.get("/cases/{case_id}/graph")
+def get_graph(
+    case_id: int,
+    source: Optional[str] = Query(None),
+    entity: Optional[str] = Query(None),
+    from_ts: Optional[str] = Query(None, alias="from"),
+    to_ts: Optional[str] = Query(None, alias="to"),
+    min_confidence: Optional[float] = Query(None, ge=0.0, le=1.0),
+) -> dict[str, Any]:
+    events = _query_events(
+        case_id=case_id,
+        source=source,
+        entity=entity,
+        ts_from=from_ts,
+        ts_to=to_ts,
+        min_confidence=min_confidence,
+    )
+    visible_ids = {int(ev["id"]) for ev in events}
+
+    with get_conn() as conn:
+        link_rows = conn.execute(
+            "SELECT * FROM links WHERE case_id = ? ORDER BY strength DESC, id ASC",
+            (case_id,),
+        ).fetchall()
+
+    nodes = [
+        {
+            "id": str(ev["id"]),
+            "event_id": ev["id"],
+            "source_id": ev["source_id"],
+            "source_name": ev["source_name"],
+            "source_type": ev["source_type"],
+            "label": (ev["description"][:42] + "…") if len(ev["description"]) > 43 else ev["description"],
+            "description": ev["description"],
+            "ts_utc_adjusted": ev["ts_utc_adjusted"],
+            "raw_timestamp": ev["raw_timestamp"],
+            "confidence": ev["confidence"],
+            "flag": ev["flag"],
+            "entities": ev["entities"],
+        }
+        for ev in events
+    ]
+
+    edges = [
+        {
+            "id": f"link-{lr['id']}",
+            "source": str(lr["event_a"]),
+            "target": str(lr["event_b"]),
+            "reason": lr["reason"],
+            "strength": float(lr["strength"]),
+        }
+        for lr in link_rows
+        if int(lr["event_a"]) in visible_ids and int(lr["event_b"]) in visible_ids
+    ]
+
+    return {
+        "nodes": nodes,
+        "edges": edges,
+        "window_minutes": CORRELATION_CONFIG["window_minutes"],
+    }
+
+
+@app.get("/cases/{case_id}/anomalies")
+def get_anomalies(
+    case_id: int,
+    gap_minutes: float = Query(10.0, ge=1.0, le=120.0),
+    conflict_minutes: float = Query(3.0, ge=0.5, le=60.0),
+) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        _require_case(conn, case_id)
+        return detect_anomalies(
+            conn,
+            case_id=case_id,
+            gap_threshold_minutes=gap_minutes,
+            conflict_window_minutes=conflict_minutes,
+        )
+
+
+@app.get("/cases/{case_id}/report")
 def export_report(
+    case_id: int,
     format: str = Query("html", pattern="^(html|pdf)$"),
     tz: str = Query("Asia/Kolkata"),
 ) -> Response:
-    events = _query_events()
+    events = _query_events(case_id=case_id)
     with get_conn() as conn:
-        sources = [dict(r) for r in conn.execute("SELECT * FROM sources ORDER BY id ASC").fetchall()]
-        anomalies = detect_anomalies(conn)
+        _require_case(conn, case_id)
+        # Mark report exported so case status becomes report_ready
+        conn.execute(
+            "UPDATE cases SET report_exported_at = ?, status = ? WHERE id = ?",
+            (now_utc_iso(), "report_ready" if events else "empty", case_id),
+        )
+        sources = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM sources WHERE case_id = ? ORDER BY id ASC", (case_id,)).fetchall()
+        ]
+        anomalies = detect_anomalies(conn, case_id=case_id)
 
     if format == "pdf":
         pdf_bytes = build_pdf_report(events, sources, anomalies, display_tz=tz)
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
-            headers={"Content-Disposition": 'attachment; filename="sync-and-solve-report.pdf"'},
+            headers={"Content-Disposition": f'attachment; filename="sync-and-solve-case-{case_id}.pdf"'},
         )
 
     html_doc = build_html_report(events, sources, anomalies, display_tz=tz)
     return HTMLResponse(
         content=html_doc,
-        headers={"Content-Disposition": 'inline; filename="sync-and-solve-report.html"'},
+        headers={"Content-Disposition": f'inline; filename="sync-and-solve-case-{case_id}.html"'},
     )
